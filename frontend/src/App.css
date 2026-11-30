@@ -688,6 +688,253 @@
   cursor: not-allowed;
 }
 
+.operator-maintenance {
+  margin-top: 30px;
+}
+
+.active-trips .operator-maintenance > h3 {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(24px, 2.8vw, 32px);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+}
+
+.maintenance-form {
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 0.55fr);
+  gap: 18px;
+  margin: 0 0 30px;
+  padding: clamp(20px, 3vw, 30px);
+  border: 1px solid rgb(233 40 131 / 12%);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 16px 42px rgb(123 28 76 / 7%);
+}
+
+.maintenance-form .booking-panel__heading {
+  margin: 0;
+  font-size: clamp(22px, 2.6vw, 28px);
+}
+
+.maintenance-form label,
+.maintenance-ticket-action label {
+  display: grid;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.maintenance-form__description {
+  grid-column: 1 / -1;
+}
+
+.maintenance-form__priority {
+  align-self: end;
+}
+
+.maintenance-form select,
+.maintenance-form textarea,
+.maintenance-ticket-action select,
+.maintenance-ticket-action textarea {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid #ead4df;
+  border-radius: 4px;
+  background: #fffafd;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.maintenance-form textarea,
+.maintenance-ticket-action textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+.maintenance-form select:focus,
+.maintenance-form textarea:focus,
+.maintenance-ticket-action select:focus,
+.maintenance-ticket-action textarea:focus {
+  border-color: var(--magenta);
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(233 40 131 / 13%);
+}
+
+.maintenance-form .booking-confirm {
+  min-width: 160px;
+  justify-self: end;
+  align-self: end;
+}
+
+.maintenance-ticket-board {
+  margin-top: 26px;
+  padding: clamp(20px, 3vw, 30px);
+  border: 1px solid rgb(233 40 131 / 12%);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 16px 42px rgb(123 28 76 / 7%);
+}
+
+.maintenance-ticket-board__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.active-trips .maintenance-ticket-board__heading h3 {
+  margin: 0;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(22px, 2.6vw, 28px);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+}
+
+.maintenance-ticket-board__heading > span {
+  flex: 0 0 auto;
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: #fff1f7;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.active-trips .maintenance-ticket-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.active-trips .maintenance-ticket-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fffafd;
+  color: var(--ink);
+}
+
+.maintenance-ticket-card__topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.maintenance-ticket-card__kicker {
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.maintenance-ticket-card__topline h4 {
+  margin: 3px 0 0;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+
+.maintenance-ticket-card__status {
+  padding: 6px 9px;
+  border-radius: 999px;
+  background: #fff3db;
+  color: #76521b;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.maintenance-ticket-card__status--open {
+  background: #fff3db;
+  color: #76521b;
+}
+
+.maintenance-ticket-card__status--assigned {
+  background: #f2eaff;
+  color: #65468a;
+}
+
+.maintenance-ticket-card__status--closed {
+  background: #e9f7ef;
+  color: #27643e;
+}
+
+.maintenance-ticket-card__description {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.maintenance-ticket-card__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 26px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.maintenance-ticket-card__facts > span {
+  display: grid;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.maintenance-ticket-card__facts small {
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.maintenance-ticket-card__facts strong {
+  font-weight: 650;
+}
+
+.maintenance-ticket-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.maintenance-ticket-action .kart-select {
+  min-width: 104px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 10px;
+}
+
+.maintenance-ticket-board > p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
 .empty-fleet,
 .hub-message {
   padding: 20px;
@@ -1079,6 +1326,19 @@
 
   .booking-panel {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .maintenance-form .booking-confirm {
+    width: 100%;
+    grid-column: auto;
+  }
+
+  .maintenance-ticket-action {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .maintenance-ticket-action .kart-select {
+    width: 100%;
   }
 
   .booking-panel__heading {

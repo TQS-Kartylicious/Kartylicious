@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import pt.ua.kartylicious.registration.UserAccount;
+import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @Repository
@@ -47,14 +48,20 @@ public class JpaUserAccountRepositoryAdapter implements UserAccountRepository {
   }
 
   @Override
+  public List<UserAccount> findActiveByRole(UserRole role) {
+    return repository.findAllByRoleAndActiveTrueOrderByUsernameAsc(role).stream()
+        .map(this::toAccount)
+        .toList();
+  }
+
+  @Override
   public long countActiveAdmins() {
-    return repository.countByRoleAndActive(
-        pt.ua.kartylicious.registration.UserRole.ADMIN, true);
+    return repository.countByRoleAndActive(UserRole.ADMIN, true);
   }
 
   @Override
   public long countAdmins() {
-    return repository.countByRole(pt.ua.kartylicious.registration.UserRole.ADMIN);
+    return repository.countByRole(UserRole.ADMIN);
   }
 
   @Override

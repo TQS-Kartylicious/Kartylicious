@@ -121,6 +121,14 @@ public class JpaHubRepositoryAdapter implements HubRepository {
   }
 
   @Override
+  @Transactional
+  public boolean completeMaintenance(String kartId) {
+    return repository.lockKartById(kartId)
+        .map(JpaKartEntity::completeMaintenance)
+        .orElse(false);
+  }
+
+  @Override
   public boolean recordTelemetry(TelemetryObservation observation, boolean hasReservation) {
     return repository.findKartById(observation.kartId())
         .map(kart -> kart.applyTelemetry(observation, hasReservation))
