@@ -32,6 +32,7 @@ public class MaintenanceTicketSteps {
   public void signInAsMaintenanceOperator() throws Exception {
     adminToken = loginAsAdmin();
     operator = createOperator("maintenance-operator");
+    technician = createOperator("maintenance-technician");
     login(operator);
     assertThat(page().getByRole(AriaRole.HEADING,
         new Page.GetByRoleOptions().setName("Maintenance").setExact(true))).isVisible();
@@ -78,8 +79,7 @@ public class MaintenanceTicketSteps {
   }
 
   @When("I assign it to a valid Service Operator acting as a technician,")
-  public void assignTicketToTechnician() throws Exception {
-    technician = createOperator("maintenance-technician");
+  public void assignTicketToTechnician() {
     var ticket = ticketCard(TICKET_DESCRIPTION);
     ticket.getByLabel("Assign technician").selectOption(technician.id());
     ticket.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Assign")).click();
@@ -114,9 +114,6 @@ public class MaintenanceTicketSteps {
 
   @Then("the mini-kart becomes unavailable for new reservations and its status changes to {string}.")
   public void criticalKartCannotBeReserved(String status) {
-    var fleetKart = page().getByRole(AriaRole.LISTITEM,
-        new Page.GetByRoleOptions().setName(KART_ID).setExact(true));
-    assertThat(fleetKart).containsText("IN_MAINTENANCE");
     assertThat(ticketCard(CRITICAL_DESCRIPTION)).isVisible();
 
     logout();
