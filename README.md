@@ -1,5 +1,7 @@
 # Kartylicious
 
+[![CI](https://github.com/TQS-Kartylicious/Kartylicious/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TQS-Kartylicious/Kartylicious/actions/workflows/ci.yml)
+
 ## Local application
 
 With the local environment configured from `.env.example`, start the application,
@@ -104,3 +106,16 @@ Legacy reservations without a hold can be cancelled or expired, and attempts
 to start them fail authorization. A legacy active ride without a hold cannot
 be settled. Use a fresh disposable database for demos involving legacy test
 data, or handle the records explicitly before deployment.
+
+## Production deployment
+
+Every push to `main` runs the CI checks. When they pass, the separate CD
+workflow publishes the backend, frontend and fleet-simulator images to GHCR
+with an immutable `sha-<commit>` tag and can deploy them to a single Linux
+server with Docker Compose. The production stack is defined in
+`docker-compose.prod.yml`; only the frontend publishes a port.
+
+The deployment job is prepared but disabled until the server and its GitHub
+secrets are configured. See `DEPLOYMENT.md` for the required secrets, the
+one-time server setup, the rollback procedure and the current database
+migration limitations.

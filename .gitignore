@@ -17,5 +17,13 @@ buildNumber.properties
 .classpath
 
 .env
+.env.prod
+.env.production
+.env.staging
+.env.*.local
+
+# Deployment state produced on the server, never committed
+.last-good-image-tag
+.deploy.tar.gz
 
 .DS_Store
