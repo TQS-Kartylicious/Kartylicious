@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import pt.ua.kartylicious.registration.UserRole;
 
 interface SpringDataUserAccountRepository extends JpaRepository<JpaUserAccountEntity, UUID> {
 
@@ -22,9 +23,12 @@ interface SpringDataUserAccountRepository extends JpaRepository<JpaUserAccountEn
 
   List<JpaUserAccountEntity> findAllByOrderByUsernameAsc();
 
-  long countByRoleAndActive(pt.ua.kartylicious.registration.UserRole role, boolean active);
+  List<JpaUserAccountEntity> findAllByRoleAndActiveTrueOrderByUsernameAsc(
+      UserRole role);
 
-  long countByRole(pt.ua.kartylicious.registration.UserRole role);
+  long countByRoleAndActive(UserRole role, boolean active);
+
+  long countByRole(UserRole role);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select u from JpaUserAccountEntity u where u.role = "

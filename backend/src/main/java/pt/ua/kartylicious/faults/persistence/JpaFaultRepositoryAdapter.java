@@ -1,7 +1,10 @@
 package pt.ua.kartylicious.faults.persistence;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.MaintenanceTicket;
@@ -42,5 +45,27 @@ public class JpaFaultRepositoryAdapter implements FaultRepository {
         .getResultList().stream()
         .map(JpaMaintenanceTicket::toTicket)
         .toList();
+  }
+
+  @Override
+  public Optional<MaintenanceTicket> findTicket(UUID ticketId) {
+    return Optional.ofNullable(
+            entityManager.find(JpaMaintenanceTicket.class, ticketId, LockModeType.PESSIMISTIC_WRITE))
+        .map(JpaMaintenanceTicket::toTicket);
+  }
+
+  @Override
+  public void updateTicket(MaintenanceTicket ticket) {
+    entityManager.find(JpaMaintenanceTicket.class, ticket.id()).update(ticket);
+  }
+
+  @Override
+  public boolean hasUnresolvedTickets(String kartId) {
+    return entityManager.createQuery(
+            "select count(t) from JpaMaintenanceTicket t "
+                + "where t.kartId = :kartId and upper(t.status) in ('OPEN', 'ASSIGNED')",
+            Long.class)
+        .setParameter("kartId", kartId)
+        .getSingleResult() > 0;
   }
 }

@@ -259,7 +259,7 @@ class RidePersistenceIT {
         .andExpect(jsonPath("$[0].reportId").value(reportId.toString()))
         .andExpect(jsonPath("$[0].kartId").value("K-101"))
         .andExpect(jsonPath("$[0].priority").value("URGENT"))
-        .andExpect(jsonPath("$[0].status").value("OPEN"));
+        .andExpect(jsonPath("$[0].status").value("Open"));
 
     var otherRider = createFaultTestUser(UserRole.END_USER);
     mockMvc.perform(

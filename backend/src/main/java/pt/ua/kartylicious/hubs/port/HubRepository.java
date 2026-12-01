@@ -39,6 +39,8 @@ public interface HubRepository {
 
   boolean reportCriticalFault(String kartId);
 
+  boolean completeMaintenance(String kartId);
+
   /** The caller holds the kart lock. Returns true when this observation opens a critical fault. */
   boolean recordTelemetry(TelemetryObservation observation, boolean hasReservation);
 

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import pt.ua.kartylicious.registration.UserAccount;
+import pt.ua.kartylicious.registration.UserRole;
 
 public interface UserAccountRepository {
 
@@ -18,6 +19,8 @@ public interface UserAccountRepository {
   Optional<UserAccount> lockById(UUID id);
 
   List<UserAccount> findAllOrderedByUsername();
+
+  List<UserAccount> findActiveByRole(UserRole role);
 
   long countActiveAdmins();
 

@@ -92,6 +92,15 @@ class JpaKartEntity {
     }
   }
 
+  boolean completeMaintenance() {
+    if (!active || batteryLevel < 20 || status != KartStatus.IN_MAINTENANCE) {
+      return false;
+    }
+    criticalFault = false;
+    status = KartStatus.AVAILABLE;
+    return true;
+  }
+
   boolean applyTelemetry(TelemetryObservation reading, boolean hasReservation) {
     if (telemetryRecordedAt != null && !reading.recordedAt().isAfter(telemetryRecordedAt)) {
       return false;
