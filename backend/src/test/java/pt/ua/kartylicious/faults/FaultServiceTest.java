@@ -229,6 +229,172 @@ class FaultServiceTest {
     verify(faults, never()).updateTicket(any());
   }
 
+  @Test
+  @Requirement("KARTY-51")
+  void reportsCriticalTelemetryAsASystemReportAndOpensUrgentTicket() {
+    service.reportCriticalTelemetry(KART_ID, NOW.minusSeconds(30));
+
+    var report = ArgumentCaptor.forClass(FaultReport.class);
+    var ticket = ArgumentCaptor.forClass(MaintenanceTicket.class);
+    verify(faults).saveReport(report.capture());
+    verify(faults).saveTicket(ticket.capture());
+    assertThat(report.getValue().userId()).isNull();
+    assertThat(report.getValue().source()).isEqualTo("SYSTEM");
+    assertThat(report.getValue().reportedAt()).isEqualTo(NOW.minusSeconds(30));
+    assertThat(ticket.getValue().reportId()).isEqualTo(report.getValue().id());
+    assertThat(ticket.getValue().openedAt()).isEqualTo(NOW);
+    assertThat(ticket.getValue().priority()).isEqualTo("URGENT");
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void rejectsProblemDescriptionsLongerThanTheSupportedLimit() {
+    assertThatThrownBy(() -> service.createTicket(KART_ID, "x".repeat(2001), "NORMAL"))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Problem description must be 2000 characters or fewer.");
+
+    verifyNoInteractions(hubs, faults);
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void enforcesPositiveConfiguredSlaAndUsesTheConfiguredDeadline() {
+    assertThatThrownBy(
+            () -> new FaultService(faults, hubs, Clock.fixed(NOW, ZoneOffset.UTC), users, 0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Maintenance SLA hours must be positive.");
+
+    when(hubs.lockKartById(KART_ID)).thenReturn(Optional.of(availableKart()));
+    var configuredSla =
+        new FaultService(faults, hubs, Clock.fixed(NOW, ZoneOffset.UTC), users, 12);
+
+    assertThat(configuredSla.createTicket(KART_ID, "Inspect brakes", "NORMAL").slaDeadline())
+        .isEqualTo(NOW.plusSeconds(12 * 60 * 60));
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void rejectsMissingKartAndUnknownKartWhenCreatingATicket() {
+    assertThatThrownBy(() -> service.createTicket("  ", "Inspect brakes", "NORMAL"))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Select a mini-kart.");
+    when(hubs.lockKartById(KART_ID)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.createTicket(KART_ID, "Inspect brakes", "NORMAL"))
+        .isInstanceOf(FaultKartNotFoundException.class);
+
+    verify(faults, never()).saveTicket(any());
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void rejectsAssignmentWhenTicketIsMissingOrNoLongerOpen() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.assignTicket(TICKET_ID, TECHNICIAN_ID))
+        .isInstanceOf(MaintenanceTicketNotFoundException.class);
+
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
+    assertThatThrownBy(() -> service.assignTicket(TICKET_ID, TECHNICIAN_ID))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Only open maintenance tickets can be assigned.");
+    verifyNoInteractions(users);
+    verify(faults, never()).updateTicket(any());
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void rejectsMissingInactiveOrUnspecifiedTechnicians() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(openTicket()));
+    assertThatThrownBy(() -> service.assignTicket(TICKET_ID, null))
+        .isInstanceOf(InvalidTechnicianException.class);
+    when(users.findById(TECHNICIAN_ID)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.assignTicket(TICKET_ID, TECHNICIAN_ID))
+        .isInstanceOf(InvalidTechnicianException.class);
+    when(users.findById(TECHNICIAN_ID))
+        .thenReturn(Optional.of(new UserAccount(
+            TECHNICIAN_ID, "technician", "technician@example.com", "hash", UserRole.OPERATOR, false)));
+    assertThatThrownBy(() -> service.assignTicket(TICKET_ID, TECHNICIAN_ID))
+        .isInstanceOf(InvalidTechnicianException.class);
+    verify(faults, never()).updateTicket(any());
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void closesAssignedTicketAndCompletesMaintenanceWhenNoCriticalTicketsRemain() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
+
+    var closed = service.closeTicket(TICKET_ID, "  Replaced brake cable  ");
+
+    assertThat(closed.status()).isEqualTo("Closed");
+    assertThat(closed.closedAt()).isEqualTo(NOW);
+    assertThat(closed.resolutionDescription()).isEqualTo("Replaced brake cable");
+    assertThat(closed.assignedTechnicianId()).isEqualTo(TECHNICIAN_ID);
+    verify(faults).updateTicket(closed);
+    verify(hubs).completeMaintenance(KART_ID);
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void closingNonCriticalTicketDoesNotCompleteMaintenance() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
+
+    service.closeTicket(TICKET_ID, "Inspected the kart");
+
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void closingCriticalTicketLeavesKartInMaintenanceWhileAnotherTicketIsUnresolved() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(true);
+
+    service.closeTicket(TICKET_ID, "Repaired the brakes");
+
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void rejectsInvalidTicketClosureAndPreservesOpenTicket() {
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, " "))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Resolution description is required.");
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "x".repeat(2001)))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Resolution description must be 2000 characters or fewer.");
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "Done"))
+        .isInstanceOf(MaintenanceTicketNotFoundException.class);
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(openTicket()));
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "Done"))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Only assigned maintenance tickets can be closed.");
+    verify(faults, never()).updateTicket(any());
+    verifyNoInteractions(hubs);
+  }
+
+  @Test
+  @Requirement("KARTY-51")
+  void exposesTicketAndReportListsAndTechnicianLookups() {
+    var report = new FaultReport(UUID.randomUUID(), KART_ID, USER_ID,
+        FaultReport.Category.NORMAL, "Loose seat", NOW);
+    var ticket = openTicket();
+    var technician = new UserAccount(
+        TECHNICIAN_ID, "technician", "technician@example.com", "hash", UserRole.OPERATOR);
+    when(faults.findReports()).thenReturn(java.util.List.of(report));
+    when(faults.findTickets()).thenReturn(java.util.List.of(ticket));
+    when(users.findActiveByRole(UserRole.OPERATOR)).thenReturn(java.util.List.of(technician));
+
+    assertThat(service.reports()).containsExactly(report);
+    assertThat(service.tickets()).containsExactly(ticket);
+    assertThat(service.technicians()).containsExactly(technician);
+
+    var withoutUserRepository = new FaultService(faults, hubs, Clock.fixed(NOW, ZoneOffset.UTC));
+    assertThat(withoutUserRepository.technicians()).isEmpty();
+  }
+
   private Kart availableKart() {
     return new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false);
   }
@@ -244,6 +410,36 @@ class FaultServiceTest {
         "Brake needs repair",
         NOW.plusSeconds(24 * 60 * 60),
         null,
+        null,
+        null);
+  }
+
+  private MaintenanceTicket assignedTicket() {
+    return new MaintenanceTicket(
+        TICKET_ID,
+        null,
+        KART_ID,
+        "HIGH",
+        "Assigned",
+        NOW,
+        "Brake needs repair",
+        NOW.plusSeconds(24 * 60 * 60),
+        TECHNICIAN_ID,
+        null,
+        null);
+  }
+
+  private MaintenanceTicket assignedCriticalTicket() {
+    return new MaintenanceTicket(
+        TICKET_ID,
+        null,
+        KART_ID,
+        "CRITICAL",
+        "Assigned",
+        NOW,
+        "Brake failure",
+        NOW.plusSeconds(24 * 60 * 60),
+        TECHNICIAN_ID,
         null,
         null);
   }
