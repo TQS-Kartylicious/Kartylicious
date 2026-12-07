@@ -34,7 +34,7 @@ public class FleetTelemetryService {
       throw new IllegalArgumentException("Unknown observed hub");
     }
     var kart = hubs.lockKartById(reading.kartId())
-        .orElseThrow(() -> new IllegalArgumentException("Unknown observed kart"));
+        .orElseThrow(() -> new UnknownKartTelemetryException(reading.kartId()));
     boolean hasReservation = kart.status() == KartStatus.LOW_BATTERY
         && reading.batteryLevel() >= 20
         && bookings.hasUnexpiredReservation(kart.id(), now);

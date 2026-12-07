@@ -107,7 +107,15 @@ public class FleetManagementService {
       status = KartStatus.IN_MAINTENANCE;
     }
     hubs.updateKartAvailability(kartId, active, status);
-    return new Kart(kartId, kart.name(), kart.batteryLevel(), status, active, kart.criticalFault());
+    return new Kart(
+        kartId,
+        kart.name(),
+        kart.batteryLevel(),
+        status,
+        active,
+        kart.criticalFault(),
+        kart.locked(),
+        kart.reportedHubId());
   }
 
   private Hub lockHub(String hubId) {

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 import pt.ua.kartylicious.hubs.FleetTelemetryService;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.hubs.UnknownKartTelemetryException;
 import pt.ua.kartylicious.hubs.VehicleLockCommand;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -88,6 +89,8 @@ public class MqttTelemetryAdapter {
       var observation = parse(topic, payload);
       telemetry.ingest(observation);
       lag.record(Duration.between(observation.recordedAt(), clock.instant()));
+    } catch (UnknownKartTelemetryException exception) {
+      LOGGER.warn("Rejected fleet telemetry for unknown mini-kart {}", exception.kartId());
     } catch (IllegalArgumentException | tools.jackson.core.JacksonException
         | java.time.format.DateTimeParseException exception) {
       LOGGER.debug("Ignoring invalid fleet telemetry: {}", exception.getMessage());

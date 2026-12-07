@@ -148,7 +148,9 @@ class FleetManagementControllerTest {
   void operatorReadsTelemetryAndReservationAvailabilityFromTheFleetView() throws Exception {
     when(hubs.findAll()).thenReturn(List.of(new Hub(
         "central-square", "Central Square", "Address", 1,
-        List.of(new Kart("K-53", "Blue kart", 15, KartStatus.LOW_BATTERY, true, true)))));
+        List.of(new Kart(
+            "K-53", "Blue kart", 15, KartStatus.LOW_BATTERY, true, true, false,
+            "riverside-park")))));
 
     mvc.perform(get(HUBS).header("Authorization", token(UserRole.OPERATOR)))
         .andExpect(status().isOk())

@@ -4,6 +4,11 @@ import { useAuth } from '../auth/AuthContext.jsx'
 
 const emptyHub = { name: '', address: '', capacity: '1' }
 
+function reportedLocationLabel(kart, hubs) {
+  if (!kart.reportedHubId) return 'Outside a hub'
+  return hubs?.find((hub) => hub.id === kart.reportedHubId)?.name || kart.reportedHubId
+}
+
 export default function OperatorFleetManagement() {
   const { token } = useAuth()
   const [hubs, setHubs] = useState(null)
@@ -125,6 +130,10 @@ export default function OperatorFleetManagement() {
                 <li key={kart.id} aria-label={kart.id}>
                   <strong>{kart.id}</strong>
                   <span>{kart.batteryLevel}% · {kart.status.replaceAll('_', ' ')} · {kart.active ? 'Active' : 'Inactive'}</span>
+                  <span>{kart.locked ? 'Locked' : 'Unlocked'}</span>
+                  <span>Reported location: {reportedLocationLabel(kart, hubs)}</span>
+                  <span>{kart.criticalFault ? 'Critical fault' : 'No critical fault'}</span>
+                  <span>{kart.reservable ? 'Available for reservation' : 'Unavailable for reservation'}</span>
                   {kart.status !== 'RETIRED' && (
                     <button className="kart-select" type="button" disabled={busy}
                       onClick={() => applyChange(() => setKartActive(kart.id, !kart.active, token))}>
