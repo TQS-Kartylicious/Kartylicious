@@ -1,7 +1,7 @@
 ---
 description: Reviews changes against the openspec/ change for correctness.
 mode: subagent
-model: opencode/gpt-6-luna
+model: opencode-go/gpt-6-luna
 permissions:
   - action: read
     resource: "*"

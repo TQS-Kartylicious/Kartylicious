@@ -167,7 +167,18 @@ public class FaultService {
   }
 
   @Transactional
-  public MaintenanceTicket closeTicket(UUID ticketId, String resolutionDescription) {
+  public MaintenanceTicket closeTicket(
+      UUID ticketId, UUID operatorId, String resolutionDescription) {
+    var ticket = faults.findTicket(ticketId).orElseThrow(MaintenanceTicketNotFoundException::new);
+    if (ticket.status().equalsIgnoreCase("Closed")) {
+      throw new InvalidMaintenanceTicketException("Maintenance ticket is already closed.");
+    }
+    if (!ticket.status().equalsIgnoreCase("Assigned")) {
+      throw new InvalidMaintenanceTicketException("Only assigned maintenance tickets can be closed.");
+    }
+    if (operatorId == null || !operatorId.equals(ticket.assignedTechnicianId())) {
+      throw new MaintenanceTicketForbiddenException();
+    }
     if (resolutionDescription == null || resolutionDescription.isBlank()) {
       throw new InvalidMaintenanceTicketException("Resolution description is required.");
     }
@@ -176,10 +187,7 @@ public class FaultService {
           "Resolution description must be 2000 characters or fewer.");
     }
 
-    var ticket = faults.findTicket(ticketId).orElseThrow(MaintenanceTicketNotFoundException::new);
-    if (!ticket.status().equalsIgnoreCase("Assigned")) {
-      throw new InvalidMaintenanceTicketException("Only assigned maintenance tickets can be closed.");
-    }
+    hubs.lockKartById(ticket.kartId());
     var closedAt = clock.instant();
     var closed = new MaintenanceTicket(
         ticket.id(),
@@ -195,9 +203,7 @@ public class FaultService {
         resolutionDescription.strip());
     faults.updateTicket(closed);
 
-    if (!faults.hasUnresolvedTickets(ticket.kartId())
-        && (ticket.priority().equalsIgnoreCase("CRITICAL")
-            || ticket.priority().equalsIgnoreCase("URGENT"))) {
+    if (!faults.hasUnresolvedTickets(ticket.kartId())) {
       hubs.completeMaintenance(ticket.kartId());
     }
     return closed;
@@ -244,6 +250,12 @@ class InvalidMaintenanceTicketException extends RuntimeException {
 class MaintenanceTicketNotFoundException extends RuntimeException {
   MaintenanceTicketNotFoundException() {
     super("Maintenance ticket not found.");
+  }
+}
+
+class MaintenanceTicketForbiddenException extends RuntimeException {
+  MaintenanceTicketForbiddenException() {
+    super("Only the assigned Service Operator can close this maintenance ticket.");
   }
 }
 

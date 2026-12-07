@@ -11,7 +11,7 @@ import { useAuth } from '../auth/AuthContext.jsx'
 const emptyTicket = { kartId: '', problemDescription: '', priority: 'NORMAL' }
 
 export default function OperatorMaintenance() {
-  const { token } = useAuth()
+  const { token, user } = useAuth()
   const [records, setRecords] = useState(null)
   const [ticketForm, setTicketForm] = useState(emptyTicket)
   const [technicianSelections, setTechnicianSelections] = useState({})
@@ -222,7 +222,8 @@ export default function OperatorMaintenance() {
                   </button>
                 </div>
               )}
-              {ticket.status.toUpperCase() === 'ASSIGNED' && (
+              {ticket.status.toUpperCase() === 'ASSIGNED'
+                && (!user?.id || user.id === ticket.assignedTechnicianId) && (
                 <form className="maintenance-ticket-action" onSubmit={(event) => submitResolution(event, ticket)}>
                   <label>
                     Resolution description
