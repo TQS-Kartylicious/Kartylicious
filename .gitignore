@@ -31,5 +31,6 @@ buildNumber.properties
 .htpasswd
 
 .last-good-image-tag
-
 node_modules
+
+.lighthouseci
