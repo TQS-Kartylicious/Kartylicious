@@ -29,7 +29,10 @@ public record Kart(
         criticalFault,
         locked,
         reportedHubId,
-        active && !criticalFault && batteryLevel >= 20 && status == KartStatus.AVAILABLE);
+        active
+            && !criticalFault
+            && batteryLevel >= 20
+            && (status == KartStatus.AVAILABLE || status == KartStatus.RESERVED));
   }
 
   public Kart(
