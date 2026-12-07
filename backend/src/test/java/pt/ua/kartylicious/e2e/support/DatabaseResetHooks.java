@@ -7,7 +7,7 @@ public class DatabaseResetHooks {
 
   @Before(
       value = "@KARTY-35 or @KARTY-36 or @KARTY-37 or @KARTY-38 or @KARTY-39 or @KARTY-40"
-          + " or @KARTY-51",
+          + " or @KARTY-51 or @KARTY-52",
       order = 0)
   public void resetFleetState() throws Exception {
     try (var conn = E2eDatabaseSupport.openConnection();
@@ -32,6 +32,8 @@ public class DatabaseResetHooks {
       stmt.executeUpdate(
           "UPDATE karts SET status = 'IN_MAINTENANCE' WHERE id IN ('K-106', 'K-303')");
       stmt.executeUpdate("UPDATE karts SET status = 'INACTIVE' WHERE id = 'K-302'");
+      stmt.executeUpdate(
+          "UPDATE karts SET active = true, battery_level = 84 WHERE id = 'K-101'");
       stmt.executeUpdate(
           "UPDATE karts SET locked = status <> 'IN_USE', telemetry_hub_id = NULL, "
               + "telemetry_recorded_at = NULL");

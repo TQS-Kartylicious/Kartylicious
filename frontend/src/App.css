@@ -240,9 +240,9 @@
   justify-content: center;
   gap: 12px;
   margin-top: 2px;
-  border: 1px solid var(--magenta);
+  border: 1px solid var(--magenta-strong);
   border-radius: 4px;
-  background: var(--magenta);
+  background: var(--magenta-strong);
   color: var(--surface);
   cursor: url('/kart-cursor.svg') 14 18, pointer;
   font-size: 12px;
@@ -256,8 +256,8 @@
 
 .submit-button:hover:not(:disabled) {
   transform: translateY(-1px);
-  border-color: #c9166d;
-  background: #c9166d;
+  border-color: #a8115a;
+  background: #a8115a;
 }
 
 .submit-button:disabled {
@@ -546,9 +546,9 @@
   min-height: 34px;
   margin-top: 14px;
   padding: 0 11px;
-  border: 1px solid var(--magenta);
+  border: 1px solid var(--magenta-strong);
   border-radius: 4px;
-  background: var(--magenta);
+  background: var(--magenta-strong);
   color: white;
   font-size: 10px;
   font-weight: 700;
@@ -664,9 +664,9 @@
 .booking-confirm {
   min-height: 40px;
   padding: 0 15px;
-  border: 1px solid var(--magenta);
+  border: 1px solid var(--magenta-strong);
   border-radius: 4px;
-  background: var(--magenta);
+  background: var(--magenta-strong);
   color: var(--surface);
   cursor: pointer;
   font-size: 10px;
@@ -677,8 +677,8 @@
 
 .booking-confirm:hover:not(:disabled) {
   transform: translateY(-1px);
-  border-color: #c9166d;
-  background: #c9166d;
+  border-color: #a8115a;  
+  background: #a8115a;
 }
 
 .booking-confirm:disabled {
@@ -1065,9 +1065,9 @@
 .kart-start {
   min-height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--magenta);
+  border: 1px solid var(--magenta-strong);
   border-radius: 4px;
-  background: var(--magenta);
+  background: var(--magenta-strong);
   color: white;
   cursor: pointer;
   font-size: 9px;

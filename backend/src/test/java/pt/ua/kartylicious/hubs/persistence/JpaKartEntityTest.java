@@ -51,18 +51,23 @@ class JpaKartEntityTest {
   }
 
   @Test
-  @Requirement("KARTY-50")
-  void maintenanceCanOnlyBeCompletedForAnActiveKartWithEnoughBattery() {
+  @Requirement("KARTY-52")
+  void finalMaintenanceReconciliationPreservesLowBatteryAndInactiveStates() {
     var lowBattery = kart(KartStatus.IN_MAINTENANCE, true, 19);
     var inactive = kart(KartStatus.IN_MAINTENANCE, false, 80);
-    var wrongStatus = kart(KartStatus.AVAILABLE, true, 80);
     var ready = kart(KartStatus.IN_MAINTENANCE, true, 20);
+    lowBattery.flagCriticalFault();
+    inactive.flagCriticalFault();
     ready.flagCriticalFault();
 
-    assertThat(lowBattery.completeMaintenance()).isFalse();
-    assertThat(inactive.completeMaintenance()).isFalse();
-    assertThat(wrongStatus.completeMaintenance()).isFalse();
-    assertThat(ready.completeMaintenance()).isTrue();
+    lowBattery.completeMaintenance();
+    inactive.completeMaintenance();
+    ready.completeMaintenance();
+
+    assertThat(lowBattery.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
+    assertThat(lowBattery.hasCriticalFault()).isFalse();
+    assertThat(inactive.getStatus()).isEqualTo(KartStatus.INACTIVE);
+    assertThat(inactive.hasCriticalFault()).isFalse();
     assertThat(ready.getStatus()).isEqualTo(KartStatus.AVAILABLE);
     assertThat(ready.hasCriticalFault()).isFalse();
   }

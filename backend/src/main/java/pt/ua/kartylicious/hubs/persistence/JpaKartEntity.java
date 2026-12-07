@@ -1,5 +1,7 @@
 package pt.ua.kartylicious.hubs.persistence;
 
+import java.time.Instant;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -9,7 +11,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import java.time.Instant;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
@@ -17,7 +18,8 @@ import pt.ua.kartylicious.hubs.TelemetryObservation;
 @Entity
 @Table(name = "karts")
 class JpaKartEntity {
-  @Id private String id;
+  @Id
+  private String id;
   private String name;
 
   @Column(name = "battery_level", nullable = false)
@@ -45,7 +47,8 @@ class JpaKartEntity {
   @JoinColumn(name = "hub_id", nullable = false)
   private JpaHubEntity hub;
 
-  protected JpaKartEntity() {}
+  protected JpaKartEntity() {
+  }
 
   JpaKartEntity(Kart kart, JpaHubEntity hub) {
     this.id = kart.id();
@@ -93,12 +96,17 @@ class JpaKartEntity {
   }
 
   boolean completeMaintenance() {
-    if (!active || batteryLevel < 20 || status != KartStatus.IN_MAINTENANCE) {
-      return false;
-    }
     criticalFault = false;
-    status = KartStatus.AVAILABLE;
-    return true;
+    if (!active) {
+      status = KartStatus.INACTIVE;
+    } else if (status != KartStatus.IN_MAINTENANCE) {
+      return false;
+    } else if (batteryLevel < 20) {
+      status = KartStatus.LOW_BATTERY;
+    } else {
+      status = KartStatus.AVAILABLE;
+    }
+    return status == KartStatus.AVAILABLE;
   }
 
   boolean applyTelemetry(TelemetryObservation reading, boolean hasReservation) {
@@ -130,7 +138,7 @@ class JpaKartEntity {
       status = KartStatus.IN_MAINTENANCE;
     } else if (batteryLevel < 20) {
       status = KartStatus.LOW_BATTERY;
-    } else if (!hasReservation) {
+    } else if (!hasReservation && status == KartStatus.RESERVED) {
       status = KartStatus.AVAILABLE;
     }
   }
