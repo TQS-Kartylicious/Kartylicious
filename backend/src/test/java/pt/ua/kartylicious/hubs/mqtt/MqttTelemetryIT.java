@@ -232,19 +232,15 @@ class MqttTelemetryIT {
   @Requirement("KARTY-53")
   void unknownTelemetryIsLoggedAndLeavesRegisteredKartsUnchanged(CapturedOutput output)
       throws Exception {
-    var expectedSnapshot = kartSnapshot("K-101");
+    var expectedSnapshot = kartSnapshotWithTimestamp("K-101");
     var expectedKartCount = count("karts");
     var unknownId = "unknown-" + UUID.randomUUID();
     send(unknownId, observation(99, "null", true, true, now()), false);
-    var barrierAt = now();
-    send("K-101", observation(84, "null", true, false, barrierAt), false);
 
-    eventually(() -> count("karts where id = 'K-101' "
-        + "and telemetry_recorded_at = '" + barrierAt + "'") == 1);
     eventually(() -> output.getOut().contains(unknownId));
 
     assertThat(output.getOut()).contains(unknownId);
-    assertThat(kartSnapshot("K-101")).isEqualTo(expectedSnapshot);
+    assertThat(kartSnapshotWithTimestamp("K-101")).isEqualTo(expectedSnapshot);
     assertThat(count("karts")).isEqualTo(expectedKartCount);
     assertThat(count("karts where id = '" + unknownId + "'")).isZero();
   }
@@ -275,6 +271,15 @@ class MqttTelemetryIT {
         "select battery_level::text || '|' || locked::text || '|' "
             + "|| coalesce(telemetry_hub_id, 'null') || '|' || critical_fault::text "
             + "|| '|' || status from karts where id = ?",
+        String.class, kartId);
+  }
+
+  private String kartSnapshotWithTimestamp(String kartId) {
+    return jdbc.queryForObject(
+        "select battery_level::text || '|' || locked::text || '|' "
+            + "|| coalesce(telemetry_hub_id, 'null') || '|' || critical_fault::text "
+            + "|| '|' || status || '|' || coalesce(telemetry_recorded_at::text, 'null') "
+            + "from karts where id = ?",
         String.class, kartId);
   }
 

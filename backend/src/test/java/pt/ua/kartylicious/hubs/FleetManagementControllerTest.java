@@ -161,6 +161,20 @@ class FleetManagementControllerTest {
         .andExpect(jsonPath("$[0].karts[0].reservable").value(false));
   }
 
+  @Test
+  @Requirement("KARTY-53")
+  void reportsReservedKartEligibleForNonOverlappingFutureReservations() throws Exception {
+    when(hubs.findAll()).thenReturn(List.of(new Hub(
+        "central-square", "Central Square", "Address", 1,
+        List.of(new Kart(
+            "K-53", "Blue kart", 84, KartStatus.RESERVED, true, false, true, null)))));
+
+    mvc.perform(get(HUBS).header("Authorization", token(UserRole.OPERATOR)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].karts[0].status").value("RESERVED"))
+        .andExpect(jsonPath("$[0].karts[0].reservable").value(true));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"END_USER", "MUNICIPAL_WORKER", "ADMIN"})
   @Requirement("KARTY-53")
