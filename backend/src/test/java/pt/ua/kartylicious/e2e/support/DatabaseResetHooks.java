@@ -7,7 +7,7 @@ public class DatabaseResetHooks {
 
   @Before(
       value = "@KARTY-35 or @KARTY-36 or @KARTY-37 or @KARTY-38 or @KARTY-39 or @KARTY-40"
-          + " or @KARTY-51 or @KARTY-52",
+          + " or @KARTY-51 or @KARTY-52 or @KARTY-53",
       order = 0)
   public void resetFleetState() throws Exception {
     try (var conn = E2eDatabaseSupport.openConnection();

@@ -3,6 +3,7 @@ package pt.ua.kartylicious.hubs.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.lang.reflect.Field;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -126,6 +127,96 @@ class JpaKartEntityTest {
     var inactive = kart(KartStatus.RESERVED, false, 80);
     inactive.reconcileReservation(true);
     assertThat(inactive.getStatus()).isEqualTo(KartStatus.INACTIVE);
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void appliesBatteryLockAndReportedLocationWithoutMovingTheParkedHub() {
+    var entity = kart(KartStatus.AVAILABLE, true, 80);
+
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-2", 55, false, false, NOW), false)).isFalse();
+
+    assertThat(entity.getBatteryLevel()).isEqualTo(55);
+    assertThat(entity.getTelemetryHubId()).isEqualTo("hub-2");
+    assertThat(entity.getTelemetryRecordedAt()).isEqualTo(NOW);
+    assertThat((Boolean) read(entity, "locked")).isFalse();
+    assertThat(((JpaHubEntity) read(entity, "hub")).getId()).isEqualTo("hub-1");
+    assertThat(entity.getStatus()).isEqualTo(KartStatus.AVAILABLE);
+
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-3", 56, true, false, NOW.plusSeconds(1)), false))
+        .isFalse();
+    assertThat((Boolean) read(entity, "locked")).isTrue();
+    assertThat(entity.getTelemetryHubId()).isEqualTo("hub-3");
+    assertThat(((JpaHubEntity) read(entity, "hub")).getId()).isEqualTo("hub-1");
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void appliesTheBr1BatteryBoundaryThroughTelemetryTransitions() {
+    var boundary = kart(KartStatus.LOW_BATTERY, true, 19);
+    assertThat(boundary.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false)).isFalse();
+    assertThat(boundary.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
+
+    assertThat(boundary.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-1", 20, true, false, NOW.plusSeconds(1)), false))
+        .isFalse();
+    assertThat(boundary.getStatus()).isEqualTo(KartStatus.AVAILABLE);
+
+    var belowBoundary = kart(KartStatus.AVAILABLE, true, 20);
+    assertThat(belowBoundary.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false)).isFalse();
+    assertThat(belowBoundary.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void latchesCriticalFaultsAfterLaterHealthyTelemetry() {
+    var entity = kart(KartStatus.AVAILABLE, true, 80);
+
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-2", 79, false, true, NOW), false)).isTrue();
+    assertThat(entity.hasCriticalFault()).isTrue();
+    assertThat(entity.getStatus()).isEqualTo(KartStatus.IN_MAINTENANCE);
+
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-3", 95, true, false, NOW.plusSeconds(1)), false))
+        .isFalse();
+    assertThat(entity.hasCriticalFault()).isTrue();
+    assertThat(entity.getStatus()).isEqualTo(KartStatus.IN_MAINTENANCE);
+    assertThat(entity.getBatteryLevel()).isEqualTo(95);
+    assertThat(entity.getTelemetryHubId()).isEqualTo("hub-3");
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void staleTelemetryLeavesTheNewerSnapshotAndFaultStateUntouched() {
+    var entity = kart(KartStatus.AVAILABLE, true, 80);
+    var newerAt = NOW.plusSeconds(10);
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-2", 70, false, false, newerAt), false)).isFalse();
+
+    assertThat(entity.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-1", 10, true, true, NOW), false)).isFalse();
+
+    assertThat(entity.getBatteryLevel()).isEqualTo(70);
+    assertThat((Boolean) read(entity, "locked")).isFalse();
+    assertThat(entity.getTelemetryHubId()).isEqualTo("hub-2");
+    assertThat(entity.getTelemetryRecordedAt()).isEqualTo(newerAt);
+    assertThat(entity.hasCriticalFault()).isFalse();
+    assertThat(entity.getStatus()).isEqualTo(KartStatus.AVAILABLE);
+  }
+
+  private static Object read(Object target, String fieldName) {
+    try {
+      Field field = target.getClass().getDeclaredField(fieldName);
+      field.setAccessible(true);
+      return field.get(target);
+    } catch (ReflectiveOperationException exception) {
+      throw new AssertionError("Cannot read " + fieldName, exception);
+    }
   }
 
   private JpaKartEntity kart(KartStatus status, boolean active, int batteryLevel) {

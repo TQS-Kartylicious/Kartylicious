@@ -10,9 +10,14 @@ import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import pt.ua.kartylicious.e2e.support.E2eDatabaseSupport;
+import pt.ua.kartylicious.e2e.support.E2eMqttSupport;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
 import tools.jackson.databind.json.JsonMapper;
@@ -22,6 +27,7 @@ public class OperatorFleetSteps {
   private final String hubName = "Fleet hub " + suffix;
   private final String newHubName = "Renamed " + hubName;
   private final String kartId = "fleet-" + suffix;
+  private Instant lastObservationAt = Instant.now().minusSeconds(10);
   private String hubId;
 
   @Given("I am signed in as a fleet operator")
@@ -110,6 +116,39 @@ public class OperatorFleetSteps {
     assertThat(kartRow()).containsText(battery + "%");
   }
 
+  @When("the fleet telemetry publisher reports {int} percent, {word} and located at {string} for the test mini-kart")
+  public void publishTelemetry(int battery, String lockState, String reportedHubId)
+      throws Exception {
+    publishTelemetry(battery, lockState, reportedHubId, false);
+  }
+
+  @When("the fleet telemetry publisher reports a critical fault with {int} percent, {word} and located at {string} for the test mini-kart")
+  public void publishCriticalTelemetry(int battery, String lockState, String reportedHubId)
+      throws Exception {
+    publishTelemetry(battery, lockState, reportedHubId, true);
+  }
+
+  @Then("the operator fleet view shows the test mini-kart with {int} percent, {string} lock state and reported location {string}")
+  public void operatorViewShowsTelemetry(int battery, String lockState, String location) {
+    awaitKartText(battery + "%", lockState, location);
+    assertThat(kartRow()).containsText(battery + "%");
+    assertThat(kartRow()).containsText(lockState);
+    assertThat(kartRow()).containsText(location);
+  }
+
+  @Then("the operator fleet view marks the test mini-kart as unavailable for reservation")
+  public void operatorViewMarksUnavailable() {
+    awaitKartText("Unavailable for reservation");
+    assertThat(kartRow()).containsText("Unavailable for reservation");
+  }
+
+  @Then("the operator fleet view reports a critical fault for the test mini-kart")
+  public void operatorViewReportsCriticalFault() {
+    awaitKartText("Critical fault");
+    assertThat(kartRow()).containsText("Critical fault");
+    assertThat(kartRow()).not().containsText("No critical fault");
+  }
+
   @When("I choose {string} for the test mini-kart")
   public void changeAvailability(String action) {
     kartRow().getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(action)
@@ -149,16 +188,58 @@ public class OperatorFleetSteps {
   @After("@operator-fleet")
   public void removeSyntheticHub() throws Exception {
     try (var conn = E2eDatabaseSupport.openConnection();
+        var maintenance = conn.prepareStatement(
+            "delete from maintenance_tickets where kart_id in "
+                + "(select id from karts where hub_id in "
+                + "(select id from hubs where name in (?, ?)))");
+        var faults = conn.prepareStatement(
+            "delete from fault_reports where kart_id in "
+                + "(select id from karts where hub_id in "
+                + "(select id from hubs where name in (?, ?)))");
+        var bookings = conn.prepareStatement(
+            "delete from bookings where kart_id in "
+                + "(select id from karts where hub_id in "
+                + "(select id from hubs where name in (?, ?)))");
         var karts = conn.prepareStatement(
             "delete from karts where hub_id in (select id from hubs where name in (?, ?))");
         var hubs = conn.prepareStatement("delete from hubs where name in (?, ?)")) {
       conn.setAutoCommit(false);
-      for (var statement : java.util.List.of(karts, hubs)) {
+      for (var statement : java.util.List.of(
+          maintenance, faults, bookings, karts, hubs)) {
         statement.setString(1, hubName);
         statement.setString(2, newHubName);
         statement.executeUpdate();
       }
       conn.commit();
+    }
+  }
+
+  private void publishTelemetry(
+      int battery, String lockState, String reportedHubId, boolean criticalFault)
+      throws Exception {
+    assertThat(kartRow()).isVisible();
+    var observedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    if (!observedAt.isAfter(lastObservationAt)) {
+      observedAt = lastObservationAt.plusNanos(1_000);
+    }
+    lastObservationAt = observedAt;
+    E2eMqttSupport.publishObservation(
+        kartId, reportedHubId, battery, "Locked".equalsIgnoreCase(lockState), criticalFault,
+        observedAt);
+  }
+
+  private void awaitKartText(String... fragments) {
+    var deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+    while (System.nanoTime() < deadline) {
+      page().reload();
+      var row = kartRow();
+      if (row.count() == 1) {
+        var text = row.textContent();
+        if (text != null && Arrays.stream(fragments).allMatch(text::contains)) {
+          return;
+        }
+      }
+      page().waitForTimeout(200);
     }
   }
 
