@@ -55,7 +55,6 @@ class FaultControllerTest {
     when(faults.tickets()).thenReturn(List.of(ticket));
     when(faults.createTicket("kart-1", "Brake check", "HIGH")).thenReturn(ticket);
     when(faults.assignTicket(TICKET_ID, TECHNICIAN_ID)).thenReturn(ticket);
-    when(faults.closeTicket(TICKET_ID, "Fixed brake")).thenReturn(ticket);
     when(faults.technicians()).thenReturn(List.of(technician));
 
     assertThat(controller.reports()).isEmpty();
@@ -65,9 +64,6 @@ class FaultControllerTest {
         .containsEntry("ticket", ticket);
     assertThat(controller.assignTicket(
         TICKET_ID, new FaultController.AssignmentRequest(TECHNICIAN_ID)))
-        .containsEntry("ticket", ticket);
-    assertThat(controller.closeTicket(
-        TICKET_ID, new FaultController.CloseTicketRequest("Fixed brake")))
         .containsEntry("ticket", ticket);
     assertThat(controller.technicians())
         .containsExactly(new FaultController.TechnicianResponse(TECHNICIAN_ID, "tech"));

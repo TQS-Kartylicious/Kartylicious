@@ -1,7 +1,7 @@
 ---
 description: Writes the implementation for the openspec/ change and passes the tests.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash-free
+model: opencode/deepseek-v4.1-flash-free
 permissions:
   - action: read
     resource: "*"

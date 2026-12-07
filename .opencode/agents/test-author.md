@@ -1,7 +1,7 @@
 ---
 description: Writes tests for an openspec/ change, without touching production code.
 mode: subagent
-model: opencode-go/deepseek-v4.1-flash-free
+model: opencode/deepseek-v4.1-flash-free
 permissions:
   - action: edit
     resource: "*"

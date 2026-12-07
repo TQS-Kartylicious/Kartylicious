@@ -3,6 +3,7 @@ package pt.ua.kartylicious.faults;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -39,6 +40,7 @@ class FaultServiceTest {
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID TICKET_ID = UUID.randomUUID();
   private static final UUID TECHNICIAN_ID = UUID.randomUUID();
+  private static final UUID OTHER_OPERATOR_ID = UUID.randomUUID();
   private static final Instant NOW = Instant.parse("2099-01-01T10:00:00Z");
 
   @Mock private FaultRepository faults;
@@ -49,6 +51,7 @@ class FaultServiceTest {
   @BeforeEach
   void setUp() {
     service = new FaultService(faults, hubs, Clock.fixed(NOW, ZoneOffset.UTC), users, 24);
+    lenient().when(hubs.lockKartById(KART_ID)).thenReturn(Optional.of(availableKart()));
   }
 
   @Test
@@ -318,12 +321,12 @@ class FaultServiceTest {
   }
 
   @Test
-  @Requirement("KARTY-51")
-  void closesAssignedTicketAndCompletesMaintenanceWhenNoCriticalTicketsRemain() {
+  @Requirement("KARTY-52")
+  void assignedOperatorClosesTicketRecordingTrimmedResolutionAndCompletionTime() {
     when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
     when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
 
-    var closed = service.closeTicket(TICKET_ID, "  Replaced brake cable  ");
+    var closed = service.closeTicket(TICKET_ID, TECHNICIAN_ID, "  Replaced brake cable  ");
 
     assertThat(closed.status()).isEqualTo("Closed");
     assertThat(closed.closedAt()).isEqualTo(NOW);
@@ -334,45 +337,144 @@ class FaultServiceTest {
   }
 
   @Test
-  @Requirement("KARTY-51")
-  void closingNonCriticalTicketDoesNotCompleteMaintenance() {
+  @Requirement("KARTY-52")
+  void anotherServiceOperatorCannotCloseTheTicket() {
     when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
-    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
 
-    service.closeTicket(TICKET_ID, "Inspected the kart");
+    assertThatThrownBy(
+            () -> service.closeTicket(TICKET_ID, OTHER_OPERATOR_ID, "Tried to close"))
+        .isInstanceOf(RuntimeException.class);
 
+    verify(faults, never()).updateTicket(any());
     verify(hubs, never()).completeMaintenance(any());
   }
 
   @Test
-  @Requirement("KARTY-51")
+  @Requirement("KARTY-52")
+  void rejectsBlankResolutionWithTheRequiredMessage() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
+
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, "  "))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Resolution description is required.");
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void rejectsResolutionLongerThanTheSupportedLimit() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
+
+    assertThatThrownBy(
+            () -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, "x".repeat(2001)))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Resolution description must be 2000 characters or fewer.");
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void repeatClosureReturnsTheAlreadyClosedMessageBeforeBlankValidation() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(closedTicket()));
+
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, " "))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Maintenance ticket is already closed.");
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void repeatClosureOfAClosedTicketIsRejectedWithTheRequiredMessage() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(closedTicket()));
+
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Fixed again"))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Maintenance ticket is already closed.");
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void onlyAssignedTicketsCanBeClosed() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(openTicket()));
+
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Done"))
+        .isInstanceOf(InvalidMaintenanceTicketException.class)
+        .hasMessage("Only assigned maintenance tickets can be closed.");
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void missingTicketIsRejectedBeforeAnyChanges() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Done"))
+        .isInstanceOf(MaintenanceTicketNotFoundException.class);
+
+    verify(faults, never()).updateTicket(any());
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void closureIsPersistedEvenWhenTheKartCannotReturnToServiceYet() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(true);
+
+    var closed = service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Repaired the brakes");
+
+    assertThat(closed.status()).isEqualTo("Closed");
+    verify(faults).updateTicket(closed);
+    verify(hubs, never()).completeMaintenance(any());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void closingNonCriticalFinalTicketStillReconcilesTheKart() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
+
+    service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Inspected the kart");
+
+    verify(hubs).completeMaintenance(KART_ID);
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void releaseFailureDoesNotRollBackAValidTicketClosure() {
+    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
+    when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(false);
+    when(hubs.completeMaintenance(KART_ID)).thenReturn(false);
+
+    var closed = service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Repaired the brakes");
+
+    assertThat(closed.status()).isEqualTo("Closed");
+    verify(faults).updateTicket(closed);
+    verify(hubs).completeMaintenance(KART_ID);
+  }
+
+  @Test
+  @Requirement("KARTY-52")
   void closingCriticalTicketLeavesKartInMaintenanceWhileAnotherTicketIsUnresolved() {
     when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(assignedCriticalTicket()));
     when(faults.hasUnresolvedTickets(KART_ID)).thenReturn(true);
 
-    service.closeTicket(TICKET_ID, "Repaired the brakes");
+    service.closeTicket(TICKET_ID, TECHNICIAN_ID, "Repaired the brakes");
 
+    verify(faults).updateTicket(any(MaintenanceTicket.class));
     verify(hubs, never()).completeMaintenance(any());
-  }
-
-  @Test
-  @Requirement("KARTY-51")
-  void rejectsInvalidTicketClosureAndPreservesOpenTicket() {
-    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, " "))
-        .isInstanceOf(InvalidMaintenanceTicketException.class)
-        .hasMessage("Resolution description is required.");
-    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "x".repeat(2001)))
-        .isInstanceOf(InvalidMaintenanceTicketException.class)
-        .hasMessage("Resolution description must be 2000 characters or fewer.");
-    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.empty());
-    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "Done"))
-        .isInstanceOf(MaintenanceTicketNotFoundException.class);
-    when(faults.findTicket(TICKET_ID)).thenReturn(Optional.of(openTicket()));
-    assertThatThrownBy(() -> service.closeTicket(TICKET_ID, "Done"))
-        .isInstanceOf(InvalidMaintenanceTicketException.class)
-        .hasMessage("Only assigned maintenance tickets can be closed.");
-    verify(faults, never()).updateTicket(any());
-    verifyNoInteractions(hubs);
   }
 
   @Test
@@ -442,5 +544,20 @@ class FaultServiceTest {
         TECHNICIAN_ID,
         null,
         null);
+  }
+
+  private MaintenanceTicket closedTicket() {
+    return new MaintenanceTicket(
+        TICKET_ID,
+        null,
+        KART_ID,
+        "HIGH",
+        "Closed",
+        NOW,
+        "Brake needs repair",
+        NOW.plusSeconds(24 * 60 * 60),
+        TECHNICIAN_ID,
+        NOW.minusSeconds(60),
+        "Replaced brake cable");
   }
 }

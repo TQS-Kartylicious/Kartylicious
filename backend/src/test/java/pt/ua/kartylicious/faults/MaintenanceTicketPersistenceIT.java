@@ -2,6 +2,7 @@ package pt.ua.kartylicious.faults;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -30,6 +31,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
@@ -210,6 +212,183 @@ class MaintenanceTicketPersistenceIT {
     assertThat(countRows("bookings where status = 'ACTIVE'")).isEqualTo(1);
   }
 
+  @Test
+  @Requirement("KARTY-52")
+  void assignedOperatorClosesTicketAndPersistsTrimmedResolutionAndCompletionDate()
+      throws Exception {
+    var assignee = createUser("closure-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-creator", UserRole.OPERATOR);
+    var ticketId =
+        createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+
+    closeTicket(assignee, ticketId, "  Replaced brake cable  ")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value("Maintenance ticket closed successfully."))
+        .andExpect(jsonPath("$.ticket.status").value("Closed"))
+        .andExpect(jsonPath("$.ticket.resolutionDescription").value("Replaced brake cable"))
+        .andExpect(jsonPath("$.ticket.closedAt").isNotEmpty())
+        .andExpect(jsonPath("$.ticket.assignedTechnicianId").value(assignee.toString()));
+
+    var persisted = ticketFromList(creator, ticketId);
+    assertThat(persisted.path("status").asText()).isEqualTo("Closed");
+    assertThat(persisted.path("resolutionDescription").asText())
+        .isEqualTo("Replaced brake cable");
+    assertThat(persisted.path("closedAt").asText()).isNotBlank();
+    assertThat(kartStatus()).isEqualTo("AVAILABLE");
+    assertThat(criticalFault()).isFalse();
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void anotherServiceOperatorCannotCloseTheAssignedTicket() throws Exception {
+    var assignee = createUser("closure-owner", UserRole.OPERATOR);
+    var otherOperator = createUser("closure-other", UserRole.OPERATOR);
+    var creator = createUser("closure-creator-for-other", UserRole.OPERATOR);
+    var ticketId =
+        createAssignedTicket(creator, assignee, "Critical steering failure", "CRITICAL");
+
+    closeTicket(otherOperator, ticketId, "Tried to close")
+        .andExpect(status().isForbidden());
+
+    var persisted = ticketFromList(creator, ticketId);
+    assertThat(persisted.path("status").asText()).isEqualTo("Assigned");
+    assertThat(persisted.path("resolutionDescription").isNull()
+            || persisted.path("resolutionDescription").asText().isBlank())
+        .isTrue();
+    assertThat(persisted.path("closedAt").isNull()
+            || persisted.path("closedAt").asText().isBlank())
+        .isTrue();
+    assertThat(kartStatus()).isEqualTo("IN_MAINTENANCE");
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void blankResolutionReturnsTheRequiredMessageAndKeepsTheTicketAssigned()
+      throws Exception {
+    var assignee = createUser("closure-blank-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-blank-creator", UserRole.OPERATOR);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+
+    closeTicket(assignee, ticketId, "   ")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Resolution description is required."));
+
+    var persisted = ticketFromList(creator, ticketId);
+    assertThat(persisted.path("status").asText()).isEqualTo("Assigned");
+    assertThat(persisted.path("closedAt").isNull()
+            || persisted.path("closedAt").asText().isBlank())
+        .isTrue();
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void repeatClosureReturnsAlreadyClosedMessageBeforeBlankValidation() throws Exception {
+    var assignee = createUser("closure-repeat-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-repeat-creator", UserRole.OPERATOR);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+    closeTicket(assignee, ticketId, "Replaced brake cable").andExpect(status().isOk());
+    var closedAt = ticketFromList(creator, ticketId).path("closedAt").asText();
+
+    closeTicket(assignee, ticketId, " ")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Maintenance ticket is already closed."));
+
+    var persisted = ticketFromList(creator, ticketId);
+    assertThat(persisted.path("status").asText()).isEqualTo("Closed");
+    assertThat(persisted.path("resolutionDescription").asText())
+        .isEqualTo("Replaced brake cable");
+    assertThat(persisted.path("closedAt").asText()).isEqualTo(closedAt);
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void closingOneCriticalTicketKeepsTheKartUnavailableWhileAnotherTicketIsUnresolved()
+      throws Exception {
+    var assignee = createUser("closure-multi-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-multi-creator", UserRole.OPERATOR);
+    var endUserId = createUser("closure-multi-rider", UserRole.END_USER);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+    createTicket(creator, KART_ID, "Critical steering failure", "CRITICAL")
+        .andExpect(status().isCreated());
+
+    closeTicket(assignee, ticketId, "Replaced brake cable").andExpect(status().isOk());
+
+    assertThat(ticketFromList(creator, ticketId).path("status").asText()).isEqualTo("Closed");
+    assertThat(kartStatus()).isEqualTo("IN_MAINTENANCE");
+    assertThat(criticalFault()).isTrue();
+    mockMvc.perform(
+            post("/api/bookings")
+                .header("Authorization", bearer(endUserToken(endUserId, "END_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bookingJson()))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void finalTicketClosureKeepsKartLowBatteryWhenChargeIsBelowMinimum() throws Exception {
+    var assignee = createUser("closure-battery19-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-battery19-creator", UserRole.OPERATOR);
+    var endUserId = createUser("closure-battery19-rider", UserRole.END_USER);
+    configureKart(19, true);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+
+    closeTicket(assignee, ticketId, "Replaced brake cable").andExpect(status().isOk());
+
+    assertThat(kartStatus()).isEqualTo("LOW_BATTERY");
+    assertThat(criticalFault()).isFalse();
+    mockMvc.perform(
+            post("/api/bookings")
+                .header("Authorization", bearer(endUserToken(endUserId, "END_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bookingJson()))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void finalTicketClosureReturnsKartAtMinimumChargeToService() throws Exception {
+    var assignee = createUser("closure-battery20-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-battery20-creator", UserRole.OPERATOR);
+    var endUserId = createUser("closure-battery20-rider", UserRole.END_USER);
+    configureKart(20, true);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+
+    closeTicket(assignee, ticketId, "Replaced brake cable").andExpect(status().isOk());
+
+    assertThat(kartStatus()).isEqualTo("AVAILABLE");
+    assertThat(criticalFault()).isFalse();
+    mockMvc.perform(
+            post("/api/bookings")
+                .header("Authorization", bearer(endUserToken(endUserId, "END_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bookingJson()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value("Booking confirmed."));
+  }
+
+  @Test
+  @Requirement("KARTY-52")
+  void finalTicketClosureKeepsDeactivatedKartUnavailable() throws Exception {
+    var assignee = createUser("closure-inactive-assignee", UserRole.OPERATOR);
+    var creator = createUser("closure-inactive-creator", UserRole.OPERATOR);
+    var endUserId = createUser("closure-inactive-rider", UserRole.END_USER);
+    var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
+    jdbcTemplate.update(
+        "update karts set active = false, status = 'IN_MAINTENANCE' where id = ?", KART_ID);
+
+    closeTicket(assignee, ticketId, "Replaced brake cable").andExpect(status().isOk());
+
+    assertThat(kartStatus()).isEqualTo("INACTIVE");
+    assertThat(criticalFault()).isFalse();
+    mockMvc.perform(
+            post("/api/bookings")
+                .header("Authorization", bearer(endUserToken(endUserId, "END_USER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bookingJson()))
+        .andExpect(status().isConflict());
+  }
+
   private org.springframework.test.web.servlet.ResultActions createTicket(
       UUID operatorId, String kartId, String problemDescription, String priority) throws Exception {
     return mockMvc.perform(
@@ -221,6 +400,74 @@ class MaintenanceTicketPersistenceIT {
                 {"kartId":"%s","problemDescription":"%s","priority":"%s"}
                 """
                     .formatted(kartId, problemDescription, priority)));
+  }
+
+  private UUID createAssignedTicket(
+      UUID creator, UUID assignee, String problemDescription, String priority) throws Exception {
+    var created =
+        createTicket(creator, KART_ID, problemDescription, priority)
+            .andExpect(status().isCreated())
+            .andReturn();
+    var ticketId =
+        UUID.fromString(
+            jsonMapper
+                .readTree(created.getResponse().getContentAsString())
+                .path("ticket")
+                .path("id")
+                .asText());
+
+    mockMvc
+        .perform(
+            put("/api/maintenance-tickets/{ticketId}/assignment", ticketId)
+                .header("Authorization", operatorBearer(creator))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"technicianId\":\"" + assignee + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.ticket.status").value("Assigned"))
+        .andExpect(jsonPath("$.ticket.assignedTechnicianId").value(assignee.toString()));
+    return ticketId;
+  }
+
+  private org.springframework.test.web.servlet.ResultActions closeTicket(
+      UUID operatorId, UUID ticketId, String resolutionDescription) throws Exception {
+    return mockMvc.perform(
+        patch("/api/maintenance-tickets/{ticketId}", ticketId)
+            .header("Authorization", operatorBearer(operatorId))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                jsonMapper.writeValueAsString(
+                    java.util.Map.of("resolutionDescription", resolutionDescription))));
+  }
+
+  private JsonNode ticketFromList(UUID operatorId, UUID ticketId) throws Exception {
+    var response =
+        mockMvc
+            .perform(
+                get("/api/maintenance-tickets")
+                    .header("Authorization", operatorBearer(operatorId)))
+            .andExpect(status().isOk())
+            .andReturn();
+    for (var ticket : jsonMapper.readTree(response.getResponse().getContentAsString())) {
+      if (ticketId.toString().equals(ticket.path("id").asText())) {
+        return ticket;
+      }
+    }
+    throw new AssertionError("Maintenance ticket not found in list: " + ticketId);
+  }
+
+  private void configureKart(int batteryLevel, boolean active) {
+    jdbcTemplate.update(
+        "update karts set status = 'AVAILABLE', active = ?, critical_fault = false, "
+            + "battery_level = ?, locked = true where id = ?",
+        active,
+        batteryLevel,
+        KART_ID);
+  }
+
+  private boolean criticalFault() {
+    return Boolean.TRUE.equals(
+        jdbcTemplate.queryForObject(
+            "select critical_fault from karts where id = ?", Boolean.class, KART_ID));
   }
 
   private UUID createUser(String name, UserRole role) {
