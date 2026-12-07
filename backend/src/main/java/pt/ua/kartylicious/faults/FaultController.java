@@ -66,8 +66,12 @@ public class FaultController {
   @PatchMapping("/maintenance-tickets/{ticketId}")
   @PreAuthorize("hasRole('OPERATOR')")
   public Map<String, Object> closeTicket(
-      @PathVariable UUID ticketId, @RequestBody CloseTicketRequest request) {
-    var ticket = faults.closeTicket(ticketId, request.resolutionDescription());
+      @PathVariable UUID ticketId,
+      @RequestBody CloseTicketRequest request,
+      @AuthenticationPrincipal Jwt jwt) {
+    var ticket =
+        faults.closeTicket(
+            ticketId, UUID.fromString(jwt.getSubject()), request.resolutionDescription());
     return Map.of("message", "Maintenance ticket closed successfully.", "ticket", ticket);
   }
 
@@ -106,6 +110,12 @@ public class FaultController {
   @ExceptionHandler(InvalidTechnicianException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public Map<String, String> invalidTechnician(InvalidTechnicianException exception) {
+    return Map.of("message", exception.getMessage());
+  }
+
+  @ExceptionHandler(MaintenanceTicketForbiddenException.class)
+  @ResponseStatus(HttpStatus.FORBIDDEN)
+  public Map<String, String> forbiddenTicket(MaintenanceTicketForbiddenException exception) {
     return Map.of("message", exception.getMessage());
   }
 
