@@ -40,6 +40,8 @@ import pt.ua.kartylicious.registration.port.UserAccountRepository;
 class FleetManagementControllerTest {
   private static final String HUBS = "/api/operator/hubs";
   private static final String KARTS = "/api/operator/karts";
+  private static final String RETIRED_KARTS = "/api/operator/retired-karts";
+  private static final String RETIREMENT = KARTS + "/K-55/retirement";
   private static final String VALID_HUB = "{\"name\":\"New hub\",\"address\":\"Location\",\"capacity\":1}";
   private static final String VALID_KART = "{\"id\":\"K-new\",\"hubId\":\"hub\"}";
 
@@ -58,7 +60,8 @@ class FleetManagementControllerTest {
     var authorization = role == null ? null : token(UserRole.valueOf(role));
     for (var request : List.of(get(HUBS), post(HUBS).content(VALID_HUB),
         put(HUBS + "/hub").content(VALID_HUB), post(KARTS).content(VALID_KART),
-        patch(KARTS + "/K-new").content("{\"active\":true}"))) {
+        patch(KARTS + "/K-new").content("{\"active\":true}"),
+        get(RETIRED_KARTS), post(RETIREMENT).content("{\"reason\":\"end of life\"}"))) {
       if (authorization != null) {
         request.header("Authorization", authorization);
       }
@@ -182,6 +185,57 @@ class FleetManagementControllerTest {
     mvc.perform(get(HUBS).header("Authorization", token(UserRole.valueOf(role))))
         .andExpect(status().isForbidden());
     verifyNoInteractions(hubs, bookings);
+  }
+
+  @Test
+  @Requirement("KARTY-55")
+  void operatorCanRetireAKartAndReadTheRetiredFleet() throws Exception {
+    when(hubs.lockKartById("K-55")).thenReturn(Optional.of(
+        new Kart("K-55", "Blue kart", 80, KartStatus.AVAILABLE, true, false)));
+    when(hubs.findRetiredKarts()).thenReturn(List.of(new Kart(
+        "K-55", "Blue kart", 80, KartStatus.RETIRED, false, false, true, null, false,
+        "end of life")));
+
+    mvc.perform(post(RETIREMENT).header("Authorization", token(UserRole.OPERATOR))
+        .contentType("application/json").content("{\"reason\":\"end of life\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.kart.status").value("RETIRED"))
+        .andExpect(jsonPath("$.kart.active").value(false))
+        .andExpect(jsonPath("$.kart.retirementReason").value("end of life"));
+
+    mvc.perform(get(RETIRED_KARTS).header("Authorization", token(UserRole.OPERATOR)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].id").value("K-55"))
+        .andExpect(jsonPath("$[0].retirementReason").value("end of life"));
+  }
+
+  @Test
+  @Requirement("KARTY-55")
+  void retirementReportsMissingReasonAndInvalidStatusMessages() throws Exception {
+    var authorization = token(UserRole.OPERATOR);
+    when(hubs.lockKartById("K-55")).thenReturn(Optional.of(
+        new Kart("K-55", "Blue kart", 80, KartStatus.AVAILABLE, true, false)));
+    mvc.perform(post(RETIREMENT).header("Authorization", authorization)
+        .contentType("application/json").content("{}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Retirement reason is required."));
+
+    for (var status : List.of(KartStatus.IN_USE, KartStatus.RESERVED)) {
+      when(hubs.lockKartById("K-55")).thenReturn(Optional.of(
+          new Kart("K-55", "Blue kart", 80, status, true, false)));
+      mvc.perform(post(RETIREMENT).header("Authorization", authorization)
+          .contentType("application/json").content("{\"reason\":\"end of life\"}"))
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.message").value(
+              "Cannot retire a mini-kart that is currently reserved or in use."));
+    }
+
+    when(hubs.lockKartById("K-55")).thenReturn(Optional.of(
+        new Kart("K-55", "Blue kart", 80, KartStatus.RETIRED, false, false)));
+    mvc.perform(post(RETIREMENT).header("Authorization", authorization)
+        .contentType("application/json").content("{\"reason\":\"replacement\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("Mini-kart is already retired."));
   }
 
   private String token(UserRole role) {

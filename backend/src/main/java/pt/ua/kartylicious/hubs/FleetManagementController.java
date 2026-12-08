@@ -31,6 +31,11 @@ public class FleetManagementController {
     return fleet.hubs().stream().map(hub -> HubResponse.from(hub, null)).toList();
   }
 
+  @GetMapping("/retired-karts")
+  public List<Kart> retiredKarts() {
+    return fleet.retiredKarts();
+  }
+
   @PostMapping("/hubs")
   @ResponseStatus(HttpStatus.CREATED)
   public HubResponse registerHub(@RequestBody HubRequest input) {
@@ -54,6 +59,13 @@ public class FleetManagementController {
   public KartResponse updateKart(@PathVariable String kartId, @RequestBody ActiveRequest input) {
     var kart = fleet.setKartActive(kartId, input.active());
     return new KartResponse(kart, kart.active() ? "Mini-kart activated." : "Mini-kart deactivated.");
+  }
+
+  @PostMapping("/karts/{kartId}/retirement")
+  public KartResponse retireKart(
+      @PathVariable String kartId, @RequestBody RetirementRequest input) {
+    var kart = fleet.retireKart(kartId, input.reason());
+    return new KartResponse(kart, "Mini-kart retired.");
   }
 
   @ExceptionHandler(FleetManagementService.Invalid.class)
@@ -84,6 +96,8 @@ public class FleetManagementController {
   public record KartRequest(String id, String hubId) {}
 
   public record ActiveRequest(Boolean active) {}
+
+  public record RetirementRequest(String reason) {}
 
   public record KartResponse(Kart kart, String message) {}
 

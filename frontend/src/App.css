@@ -1041,6 +1041,66 @@
   flex-wrap: wrap;
 }
 
+.fleet-management__retired {
+  margin-top: 24px;
+}
+
+.fleet-management__retired li {
+  flex-wrap: wrap;
+}
+
+.fleet-management__retirement-backdrop {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(15 23 42 / 55%);
+}
+
+.fleet-management__retirement-dialog {
+  width: min(100%, 480px);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fleet-management__retirement-dialog p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.fleet-management__retirement-dialog form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.fleet-management__retirement-dialog form label {
+  grid-column: 1 / -1;
+}
+
+.fleet-management__retirement-dialog textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 8px 10px;
+  border: 1px solid #ead4df;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  resize: vertical;
+}
+
+.fleet-management__retirement-dialog .booking-confirm,
+.fleet-management__retirement-dialog .kart-select {
+  min-height: 40px;
+  margin-top: 0;
+  font-size: 10px;
+}
+
 .active-ride h3 {
   margin: 5px 0 0;
   color: #225c38;

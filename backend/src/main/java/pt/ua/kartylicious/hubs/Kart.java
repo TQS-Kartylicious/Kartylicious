@@ -9,7 +9,31 @@ public record Kart(
     boolean criticalFault,
     boolean locked,
     String reportedHubId,
-    boolean reservable) {
+    boolean reservable,
+    String retirementReason) {
+
+  public Kart(
+      String id,
+      String name,
+      int batteryLevel,
+      KartStatus status,
+      boolean active,
+      boolean criticalFault,
+      boolean locked,
+      String reportedHubId,
+      boolean reservable) {
+    this(
+        id,
+        name,
+        batteryLevel,
+        status,
+        active,
+        criticalFault,
+        locked,
+        reportedHubId,
+        reservable,
+        null);
+  }
 
   public Kart(
       String id,
@@ -32,7 +56,8 @@ public record Kart(
         active
             && !criticalFault
             && batteryLevel >= 20
-            && (status == KartStatus.AVAILABLE || status == KartStatus.RESERVED));
+            && (status == KartStatus.AVAILABLE || status == KartStatus.RESERVED),
+        null);
   }
 
   public Kart(

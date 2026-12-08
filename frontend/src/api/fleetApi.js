@@ -14,6 +14,8 @@ async function request(path, token, method = 'GET', data) {
 
 export const getManagedHubs = (token) => request('/hubs', token)
 
+export const getRetiredKarts = (token) => request('/retired-karts', token)
+
 export const saveHub = (hubId, details, token) => hubId
   ? request(`/hubs/${encodeURIComponent(hubId)}`, token, 'PUT', details)
   : request('/hubs', token, 'POST', details)
@@ -22,3 +24,6 @@ export const registerKart = (details, token) => request('/karts', token, 'POST',
 
 export const setKartActive = (kartId, active, token) =>
   request(`/karts/${encodeURIComponent(kartId)}`, token, 'PATCH', { active })
+
+export const retireKart = (kartId, reason, token) =>
+  request(`/karts/${encodeURIComponent(kartId)}/retirement`, token, 'POST', { reason })

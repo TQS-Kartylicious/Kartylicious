@@ -31,6 +31,11 @@ public class FleetManagementService {
     return hubs.findAll();
   }
 
+  @Transactional(readOnly = true)
+  public List<Kart> retiredKarts() {
+    return hubs.findRetiredKarts();
+  }
+
   @Transactional
   public Hub registerHub(String name, String address, Integer capacity) {
     validateHub(name, address, capacity);
@@ -116,6 +121,32 @@ public class FleetManagementService {
         kart.criticalFault(),
         kart.locked(),
         kart.reportedHubId());
+  }
+
+  @Transactional
+  public Kart retireKart(String kartId, String reason) {
+    var kart = hubs.lockKartById(kartId).orElseThrow(() -> new Missing("Mini-kart not found."));
+    if (reason == null || reason.isBlank()) {
+      throw new Invalid("Retirement reason is required.");
+    }
+    if (kart.status() == KartStatus.IN_USE || kart.status() == KartStatus.RESERVED) {
+      throw new Conflict("Cannot retire a mini-kart that is currently reserved or in use.");
+    }
+    if (kart.status() == KartStatus.RETIRED) {
+      throw new Conflict("Mini-kart is already retired.");
+    }
+    hubs.retireKart(kartId, reason.strip());
+    return new Kart(
+        kart.id(),
+        kart.name(),
+        kart.batteryLevel(),
+        KartStatus.RETIRED,
+        false,
+        kart.criticalFault(),
+        kart.locked(),
+        kart.reportedHubId(),
+        false,
+        reason.strip());
   }
 
   private Hub lockHub(String hubId) {

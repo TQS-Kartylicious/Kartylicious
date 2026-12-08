@@ -35,6 +35,9 @@ class JpaKartEntity {
   @Column(name = "critical_fault", nullable = false)
   private boolean criticalFault;
 
+  @Column(name = "retirement_reason", columnDefinition = "text")
+  private String retirementReason;
+
   @Column(name = "telemetry_hub_id", length = 64)
   private String telemetryHubId;
 
@@ -43,8 +46,8 @@ class JpaKartEntity {
 
   private Boolean locked;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "hub_id", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "hub_id")
   private JpaHubEntity hub;
 
   protected JpaKartEntity() {
@@ -87,6 +90,9 @@ class JpaKartEntity {
 
   void flagCriticalFault() {
     criticalFault = true;
+    if (status == KartStatus.RETIRED) {
+      return;
+    }
     if (active
         && (status == KartStatus.AVAILABLE
             || status == KartStatus.RESERVED
@@ -96,6 +102,9 @@ class JpaKartEntity {
   }
 
   boolean completeMaintenance() {
+    if (status == KartStatus.RETIRED) {
+      return false;
+    }
     criticalFault = false;
     if (!active) {
       status = KartStatus.INACTIVE;
@@ -121,7 +130,7 @@ class JpaKartEntity {
     if (reading.criticalFault()) {
       flagCriticalFault();
     }
-    if (active && !criticalFault) {
+    if (active && !criticalFault && status != KartStatus.RETIRED) {
       if (batteryLevel < 20 && (status == KartStatus.AVAILABLE || status == KartStatus.RESERVED)) {
         status = KartStatus.LOW_BATTERY;
       } else if (batteryLevel >= 20 && status == KartStatus.LOW_BATTERY) {
@@ -132,6 +141,9 @@ class JpaKartEntity {
   }
 
   void reconcileReservation(boolean hasReservation) {
+    if (status == KartStatus.RETIRED) {
+      return;
+    }
     if (!active) {
       status = KartStatus.INACTIVE;
     } else if (criticalFault) {
@@ -152,12 +164,24 @@ class JpaKartEntity {
   }
 
   void setStatus(KartStatus status) {
-    this.status = status;
+    if (this.status != KartStatus.RETIRED || status == KartStatus.RETIRED) {
+      this.status = status;
+    }
   }
 
   void updateAvailability(boolean active, KartStatus status) {
+    if (this.status == KartStatus.RETIRED) {
+      return;
+    }
     this.active = active;
     this.status = status;
+  }
+
+  void retire(String reason) {
+    status = KartStatus.RETIRED;
+    active = false;
+    retirementReason = reason;
+    hub = null;
   }
 
   void setHub(JpaHubEntity hub) {
@@ -177,6 +201,11 @@ class JpaKartEntity {
         active,
         criticalFault,
         locked == null || locked,
-        telemetryHubId);
+        telemetryHubId,
+        active
+            && !criticalFault
+            && batteryLevel >= 20
+            && (status == KartStatus.AVAILABLE || status == KartStatus.RESERVED),
+        retirementReason);
   }
 }
