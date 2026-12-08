@@ -10,6 +10,11 @@ public final class E2eSupport {
     return removeTrailingSlashes(value);
   }
 
+  public static String mqttUrl() {
+    var configured = System.getProperty("e2e.mqttUrl", System.getenv("E2E_MQTT_URL"));
+    return configured == null || configured.isBlank() ? "tcp://localhost:1883" : configured;
+  }
+
   public static String environmentOr(String propertyName, String envName, String fallback) {
     var property = System.getProperty(propertyName);
     var environment = System.getenv(envName);

@@ -143,6 +143,47 @@ class FleetManagementControllerTest {
         .andExpect(jsonPath("$.message").value("Mini-kart activated."));
   }
 
+  @Test
+  @Requirement("KARTY-53")
+  void operatorReadsTelemetryAndReservationAvailabilityFromTheFleetView() throws Exception {
+    when(hubs.findAll()).thenReturn(List.of(new Hub(
+        "central-square", "Central Square", "Address", 1,
+        List.of(new Kart(
+            "K-53", "Blue kart", 15, KartStatus.LOW_BATTERY, true, true, false,
+            "riverside-park")))));
+
+    mvc.perform(get(HUBS).header("Authorization", token(UserRole.OPERATOR)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].karts[0].batteryLevel").value(15))
+        .andExpect(jsonPath("$[0].karts[0].locked").value(false))
+        .andExpect(jsonPath("$[0].karts[0].reportedHubId").value("riverside-park"))
+        .andExpect(jsonPath("$[0].karts[0].criticalFault").value(true))
+        .andExpect(jsonPath("$[0].karts[0].reservable").value(false));
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void reportsReservedKartEligibleForNonOverlappingFutureReservations() throws Exception {
+    when(hubs.findAll()).thenReturn(List.of(new Hub(
+        "central-square", "Central Square", "Address", 1,
+        List.of(new Kart(
+            "K-53", "Blue kart", 84, KartStatus.RESERVED, true, false, true, null)))));
+
+    mvc.perform(get(HUBS).header("Authorization", token(UserRole.OPERATOR)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].karts[0].status").value("RESERVED"))
+        .andExpect(jsonPath("$[0].karts[0].reservable").value(true));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"END_USER", "MUNICIPAL_WORKER", "ADMIN"})
+  @Requirement("KARTY-53")
+  void nonOperatorRolesCannotReadFleetTelemetry(String role) throws Exception {
+    mvc.perform(get(HUBS).header("Authorization", token(UserRole.valueOf(role))))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(hubs, bookings);
+  }
+
   private String token(UserRole role) {
     var id = UUID.randomUUID();
     var now = Instant.now();

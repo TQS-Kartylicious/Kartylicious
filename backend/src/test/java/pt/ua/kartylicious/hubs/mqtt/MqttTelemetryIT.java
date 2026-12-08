@@ -1,6 +1,7 @@
 package pt.ua.kartylicious.hubs.mqtt;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.nio.charset.StandardCharsets;
@@ -14,8 +15,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -25,13 +29,19 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.bookings.Booking;
+import pt.ua.kartylicious.bookings.BookingRequest;
+import pt.ua.kartylicious.bookings.BookingService;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
+import pt.ua.kartylicious.registration.UserAccount;
+import pt.ua.kartylicious.registration.UserRole;
+import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @SpringBootTest
 @Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
 @Tag("BR14")
 class MqttTelemetryIT {
   @Container
@@ -46,7 +56,9 @@ class MqttTelemetryIT {
 
   @Autowired private JdbcTemplate jdbc;
   @Autowired private BookingRepository bookings;
+  @Autowired private BookingService bookingService;
   @Autowired private FaultService faults;
+  @Autowired private UserAccountRepository users;
   private MqttClient publisher;
 
   @DynamicPropertySource
@@ -61,6 +73,7 @@ class MqttTelemetryIT {
 
   @BeforeEach
   void connectPublisher() throws Exception {
+    resetKnownTelemetryKart();
     publisher = new MqttClient(brokerUrl(), "telemetry-test-" + UUID.randomUUID(),
         new MemoryPersistence());
     publisher.connect();
@@ -131,6 +144,143 @@ class MqttTelemetryIT {
         .isEqualTo(1);
     assertThat(count("fault_reports where kart_id = 'K-301' and user_id is not null")).isEqualTo(1);
     assertThat(count("maintenance_tickets where kart_id = 'K-301'")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void appliesValidTelemetryAndChangedLockWithoutMovingTheParkedKart() throws Exception {
+    send("K-101", observation(67, "\"riverside-park\"", false, false, now()), false);
+
+    eventually(() -> count("karts where id = 'K-101' and battery_level = 67 "
+        + "and telemetry_hub_id = 'riverside-park' and not locked") == 1);
+
+    assertThat(count("karts where id = 'K-101' and hub_id = 'central-square' "
+        + "and telemetry_hub_id = 'riverside-park' and status = 'AVAILABLE' "
+        + "and not locked and not critical_fault")).isEqualTo(1);
+  }
+
+  @Test
+  @Tag("BR10")
+  @Requirement("KARTY-53")
+  void criticalTelemetryOpensOneUrgentTicketAndKeepsBlockingReservationsAfterRecovery()
+      throws Exception {
+    var rider = rider();
+    var faultedAt = now();
+    send("K-101", observation(80, "null", true, true, faultedAt), false);
+
+    eventually(() -> count("karts where id = 'K-101' and critical_fault "
+        + "and status = 'IN_MAINTENANCE'") == 1);
+    assertThat(count("fault_reports where kart_id = 'K-101' and user_id is null")).isEqualTo(1);
+    assertThat(count("maintenance_tickets where kart_id = 'K-101' "
+        + "and priority = 'URGENT' and status = 'Open'")).isEqualTo(1);
+    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+        .hasMessage("The kart is no longer available.");
+    assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
+
+    send("K-101", observation(81, "null", true, false, now()), false);
+
+    eventually(() -> count("karts where id = 'K-101' and battery_level = 81") == 1);
+    assertThat(count("karts where id = 'K-101' and critical_fault "
+        + "and status = 'IN_MAINTENANCE'")).isEqualTo(1);
+    assertThat(count("maintenance_tickets where kart_id = 'K-101' "
+        + "and priority = 'URGENT'")).isEqualTo(1);
+    assertThat(count("fault_reports where kart_id = 'K-101' and user_id is null")).isEqualTo(1);
+    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+        .hasMessage("The kart is no longer available.");
+    assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
+  }
+
+  @Test
+  @Tag("BR1")
+  @Requirement("KARTY-53")
+  void batteryBelowTheBr1BoundaryUpdatesStateAndBlocksReservations() throws Exception {
+    var rider = rider();
+    send("K-101", observation(35, "null", true, false, now()), false);
+    eventually(() -> count("karts where id = 'K-101' and battery_level = 35") == 1);
+
+    send("K-101", observation(15, "\"riverside-park\"", false, false, now()), false);
+
+    eventually(() -> count("karts where id = 'K-101' and battery_level = 15 "
+        + "and status = 'LOW_BATTERY'") == 1);
+    assertThat(count("karts where id = 'K-101' and hub_id = 'central-square' "
+        + "and telemetry_hub_id = 'riverside-park'")).isEqualTo(1);
+    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+        .hasMessage("The kart is no longer available.");
+    assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void staleTelemetryPreservesTheNewerSnapshotAndDoesNotOpenFaultWork() throws Exception {
+    var first = now();
+    send("K-101", observation(35, "\"riverside-park\"", false, false, first), false);
+    eventually(() -> count("karts where id = 'K-101' and battery_level = 35") == 1);
+
+    send("K-101", observation(99, "\"university-gardens\"", true, true, first.minusSeconds(1)),
+        false);
+    var barrierAt = now();
+    send("K-101", observation(35, "\"riverside-park\"", false, false, barrierAt), false);
+
+    eventually(() -> count("karts where id = 'K-101' "
+        + "and telemetry_recorded_at = '" + barrierAt + "'") == 1);
+    assertThat(kartSnapshot("K-101")).isEqualTo("35|false|riverside-park|false|AVAILABLE");
+    assertThat(count("fault_reports where kart_id = 'K-101'")).isZero();
+    assertThat(count("maintenance_tickets where kart_id = 'K-101'")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-53")
+  void unknownTelemetryIsLoggedAndLeavesRegisteredKartsUnchanged(CapturedOutput output)
+      throws Exception {
+    var expectedSnapshot = kartSnapshotWithTimestamp("K-101");
+    var expectedKartCount = count("karts");
+    var unknownId = "unknown-" + UUID.randomUUID();
+    send(unknownId, observation(99, "null", true, true, now()), false);
+
+    eventually(() -> output.getOut().contains(unknownId));
+
+    assertThat(output.getOut()).contains(unknownId);
+    assertThat(kartSnapshotWithTimestamp("K-101")).isEqualTo(expectedSnapshot);
+    assertThat(count("karts")).isEqualTo(expectedKartCount);
+    assertThat(count("karts where id = '" + unknownId + "'")).isZero();
+  }
+
+  private void resetKnownTelemetryKart() {
+    jdbc.update("delete from maintenance_tickets where kart_id = 'K-101'");
+    jdbc.update("delete from fault_reports where kart_id = 'K-101'");
+    jdbc.update("delete from bookings where kart_id = 'K-101'");
+    jdbc.update("update karts set hub_id = 'central-square', battery_level = 84, "
+        + "status = 'AVAILABLE', active = true, critical_fault = false, locked = true, "
+        + "telemetry_hub_id = null, telemetry_recorded_at = null where id = 'K-101'");
+  }
+
+  private UUID rider() {
+    var id = UUID.randomUUID();
+    users.save(new UserAccount(
+        id, "telemetry-" + id, id + "@example.test", "unused", UserRole.END_USER));
+    return id;
+  }
+
+  private static BookingRequest booking(String kartId, String hubId) {
+    var startsAt = Instant.now().plusSeconds(600).truncatedTo(ChronoUnit.MICROS);
+    return new BookingRequest(hubId, kartId, startsAt, startsAt.plusSeconds(600));
+  }
+
+  private String kartSnapshot(String kartId) {
+    return jdbc.queryForObject(
+        "select battery_level::text || '|' || locked::text || '|' "
+            + "|| coalesce(telemetry_hub_id, 'null') || '|' || critical_fault::text "
+            + "|| '|' || status from karts where id = ?",
+        String.class, kartId);
+  }
+
+  private String kartSnapshotWithTimestamp(String kartId) {
+    return jdbc.queryForObject(
+        "select battery_level::text || '|' || locked::text || '|' "
+            + "|| coalesce(telemetry_hub_id, 'null') || '|' || critical_fault::text "
+            + "|| '|' || status || '|' || coalesce(telemetry_recorded_at::text, 'null') "
+            + "from karts where id = ?",
+        String.class, kartId);
   }
 
   private boolean hasStatus(String kartId, String status) {

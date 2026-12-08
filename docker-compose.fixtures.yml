@@ -16,9 +16,15 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/kartylicious_e2e
       SPRING_DATASOURCE_USERNAME: kartylicious_e2e
       SPRING_DATASOURCE_PASSWORD: kartylicious_e2e_only
-      FLEET_MQTT_ENABLED: "false"
+      FLEET_MQTT_ENABLED: "true"
+      FLEET_MQTT_URL: tcp://mqtt:1883
       RESERVATION_EXPIRY_ENABLED: "false"
   mqtt:
-    profiles: [live-telemetry]
+    profiles: !reset []
+    networks:
+      - fleet
+      - default
+    ports:
+      - "127.0.0.1:1883:1883"
   simulator:
     profiles: [live-telemetry]

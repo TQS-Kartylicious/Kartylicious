@@ -169,6 +169,14 @@ class JpaKartEntity {
   }
 
   Kart toKart() {
-    return new Kart(id, name, batteryLevel, status, active, criticalFault);
+    return new Kart(
+        id,
+        name,
+        batteryLevel,
+        status,
+        active,
+        criticalFault,
+        locked == null || locked,
+        telemetryHubId);
   }
 }
