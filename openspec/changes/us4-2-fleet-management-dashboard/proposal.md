@@ -2,14 +2,14 @@
 
 ## Why
 
-Service Operators currently see mini-karts grouped under hubs and maintenance tickets in separate operational sections, but the dashboard does not summarize fleet size or status. An at-a-glance overview and a focused unresolved-ticket view will help operators find vehicles requiring attention without changing the existing safety rules.
+Service Operators need an at-a-glance view of fleet size and status, vehicle details, and open maintenance work so they can monitor the fleet from one dashboard.
 
 ## What Changes
 
-- Add a fleet overview with the total number of registered mini-karts and counts by current status, including retired mini-karts.
-- Present operational mini-karts with their identifier, assigned hub, battery level, and availability status, and provide the specified zero-vehicle message when no mini-karts are registered.
-- Focus the dashboard maintenance list on unresolved tickets (`Open` and `Assigned`), showing the affected mini-kart, priority, assigned technician when present, and SLA deadline.
-- Keep retired mini-karts in their separate list while including them in fleet totals and the `Retired` status count.
+- Show the total number of registered mini-karts and a breakdown by current status.
+- Show each mini-kart in the vehicle list with its identifier, assigned hub, battery level, and availability status.
+- Show `No mini-karts registered` and a zero total when no mini-karts are registered.
+- Show open maintenance tickets with their affected mini-kart, priority, assigned technician, and SLA deadline.
 
 ## Capabilities
 
@@ -17,11 +17,11 @@ Service Operators currently see mini-karts grouped under hubs and maintenance ti
 
 ### Modified Capabilities
 
-- `fleet-telemetry`: Extend the operator fleet view with fleet totals, status counts, vehicle-list details, and the empty-fleet state.
-- `maintenance-tickets`: Specify the operator dashboard view of unresolved tickets and their maintenance details.
+- `fleet-telemetry`: Specify the operator dashboard fleet total, status breakdown, vehicle details, and empty-fleet state.
+- `maintenance-tickets`: Specify the maintenance details shown for open tickets on the operator dashboard.
 
 ## Impact
 
 - Affects the Service Operator dashboard and its fleet and maintenance presentation.
 - Uses existing operator-protected fleet and maintenance data; no change to booking eligibility, telemetry processing, critical-fault handling, or maintenance safety rules is intended.
-- Relevant existing data sources are the operator hub and retired-kart endpoints, maintenance-ticket endpoint, and technician list.
+- Uses the existing operator fleet, maintenance-ticket, and technician data sources.

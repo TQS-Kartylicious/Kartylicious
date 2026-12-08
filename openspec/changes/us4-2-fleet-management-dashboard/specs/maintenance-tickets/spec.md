@@ -2,10 +2,10 @@
 
 ## ADDED Requirements
 
-### Requirement: Show unresolved maintenance tickets on the operator dashboard
-The maintenance section SHALL show `Open` and `Assigned` tickets, excluding `Closed` tickets. Each listed ticket SHALL show its mini-kart, priority, and SLA deadline; an assigned ticket SHALL also show its assigned technician.
+### Requirement: Show open maintenance ticket details on the operator dashboard
+When open maintenance tickets are present, the maintenance section SHALL show each ticket's affected mini-kart, priority, assigned technician when present, and SLA deadline.
 
-#### Scenario: Operator views unresolved ticket details
-- **GIVEN** maintenance tickets include `Open`, `Assigned`, and `Closed` tickets
-- **WHEN** an authorized Service Operator opens the maintenance section
-- **THEN** the section shows the `Open` and `Assigned` tickets with their mini-kart, priority, and SLA deadline, shows the assigned technician for the `Assigned` ticket, and omits the `Closed` ticket
+#### Scenario: Service Operator views open maintenance ticket details
+- **GIVEN** I am logged in as a Service Operator and there are open maintenance tickets
+- **WHEN** I access the maintenance section of the dashboard
+- **THEN** I see the affected mini-karts, ticket priorities, assigned technicians, and SLA deadlines

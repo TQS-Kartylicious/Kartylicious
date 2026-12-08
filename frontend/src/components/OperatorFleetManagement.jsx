@@ -11,6 +11,26 @@ import { useAuth } from '../auth/AuthContext.jsx'
 
 const emptyHub = { name: '', address: '', capacity: '1' }
 
+const kartStatusLabels = {
+  AVAILABLE: 'Available',
+  LOW_BATTERY: 'Low Battery',
+  INACTIVE: 'Inactive',
+  IN_USE: 'In Use',
+  RESERVED: 'Reserved',
+  IN_MAINTENANCE: 'In Maintenance',
+  RETIRED: 'Retired',
+}
+
+const kartStatusOrder = [
+  'AVAILABLE',
+  'LOW_BATTERY',
+  'INACTIVE',
+  'IN_USE',
+  'RESERVED',
+  'IN_MAINTENANCE',
+  'RETIRED',
+]
+
 function reportedLocationLabel(kart, hubs) {
   if (!kart.reportedHubId) return 'Outside a hub'
   return hubs?.find((hub) => hub.id === kart.reportedHubId)?.name || kart.reportedHubId
@@ -115,9 +135,34 @@ export default function OperatorFleetManagement() {
     setError('')
   }
 
+  const registeredKarts = hubs
+    ? [...hubs.flatMap((hub) => hub.karts), ...retiredKarts]
+    : []
+  const fleetTotal = registeredKarts.length
+  const statusCounts = registeredKarts.reduce((counts, kart) => {
+    counts[kart.status] = (counts[kart.status] || 0) + 1
+    return counts
+  }, {})
+  const fleetStatuses = kartStatusOrder.filter((status) => statusCounts[status])
+
   return (
     <section className="active-trips fleet-management" aria-labelledby="fleet-management-title">
       <h3 id="fleet-management-title">Fleet management</h3>
+      {hubs !== null && (
+        <div className="fleet-management__overview" aria-labelledby="fleet-overview-title">
+          <h4 id="fleet-overview-title">Fleet overview</h4>
+          <p>Total mini-karts: {fleetTotal}</p>
+          {fleetTotal === 0 ? (
+            <p>No mini-karts registered</p>
+          ) : (
+            <ul>
+              {fleetStatuses.map((status) => (
+                <li key={status}>{kartStatusLabels[status]}: {statusCounts[status]}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {message && <p className="hub-message" role="status">{message}</p>}
       {error && !retiringKart && <p className="hub-message hub-message--error" role="alert">{error}</p>}
       {hubs === null && !error && <p role="status">Loading fleet…</p>}
