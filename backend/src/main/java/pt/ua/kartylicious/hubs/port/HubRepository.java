@@ -10,6 +10,8 @@ import pt.ua.kartylicious.hubs.TelemetryObservation;
 public interface HubRepository {
   List<Hub> findAll();
 
+  List<Kart> findRetiredKarts();
+
   Optional<Hub> findById(String id);
 
   boolean hubExists(String id);
@@ -32,6 +34,9 @@ public interface HubRepository {
 
   /** The caller holds the kart lock. */
   void updateKartAvailability(String kartId, boolean active, KartStatus status);
+
+  /** The caller holds the kart lock. Retires the kart and clears its physical hub assignment. */
+  void retireKart(String kartId, String reason);
 
   boolean reserveKart(String hubId, String kartId);
 

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import pt.ua.kartylicious.hubs.KartStatus;
 
 interface SpringDataHubRepository extends JpaRepository<JpaHubEntity, String> {
   @Override
@@ -17,6 +18,9 @@ interface SpringDataHubRepository extends JpaRepository<JpaHubEntity, String> {
   @Override
   @EntityGraph(attributePaths = "karts")
   Optional<JpaHubEntity> findById(String id);
+
+  @Query("select k from JpaKartEntity k where k.status = :status")
+  List<JpaKartEntity> findKartsByStatus(@Param("status") KartStatus status);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select h from JpaHubEntity h where h.id = :hubId")

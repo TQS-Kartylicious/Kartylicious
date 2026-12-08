@@ -18,6 +18,8 @@ public record Hub(String id, String name, String address, int capacity, List<Kar
   }
 
   private static long occupancy(List<Kart> karts) {
-    return karts.stream().filter(kart -> kart.status() != KartStatus.IN_USE).count();
+    return karts.stream()
+        .filter(kart -> kart.status() != KartStatus.IN_USE && kart.status() != KartStatus.RETIRED)
+        .count();
   }
 }

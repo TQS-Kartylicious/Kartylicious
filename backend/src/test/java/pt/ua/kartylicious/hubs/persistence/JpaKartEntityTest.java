@@ -74,6 +74,25 @@ class JpaKartEntityTest {
   }
 
   @Test
+  @Requirement("KARTY-55")
+  void retiredKartRemainsTerminalAcrossMaintenanceTelemetryReservationsAndAvailabilityUpdates() {
+    var retired = kart(KartStatus.IN_MAINTENANCE, false, 80);
+    retired.retire("end of life");
+
+    assertThat(retired.completeMaintenance()).isFalse();
+    assertThat(retired.applyTelemetry(
+        new TelemetryObservation("kart-1", "hub-2", 19, false, true, NOW), false)).isTrue();
+    retired.reconcileReservation(true);
+    retired.setStatus(KartStatus.AVAILABLE);
+    retired.updateAvailability(true, KartStatus.AVAILABLE);
+
+    assertThat(retired.getStatus()).isEqualTo(KartStatus.RETIRED);
+    assertThat(retired.isActive()).isFalse();
+    assertThat(read(retired, "retirementReason")).isEqualTo("end of life");
+    assertThat(read(retired, "hub")).isNull();
+  }
+
+  @Test
   @Requirement("KARTY-50")
   void telemetryIgnoresOldReadingsAndTransitionsLowBatteryAndCriticalFaults() {
     var entity = kart(KartStatus.AVAILABLE, true, 40);

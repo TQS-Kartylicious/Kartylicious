@@ -27,6 +27,13 @@ public class JpaHubRepositoryAdapter implements HubRepository {
   }
 
   @Override
+  public List<Kart> findRetiredKarts() {
+    return repository.findKartsByStatus(KartStatus.RETIRED).stream()
+        .map(JpaKartEntity::toKart)
+        .toList();
+  }
+
+  @Override
   public Optional<Hub> findById(String id) {
     return repository.findById(id).map(JpaHubEntity::toHub);
   }
@@ -78,6 +85,11 @@ public class JpaHubRepositoryAdapter implements HubRepository {
   @Override
   public void updateKartAvailability(String kartId, boolean active, KartStatus status) {
     entities.find(JpaKartEntity.class, kartId).updateAvailability(active, status);
+  }
+
+  @Override
+  public void retireKart(String kartId, String reason) {
+    entities.find(JpaKartEntity.class, kartId).retire(reason);
   }
 
   @Override

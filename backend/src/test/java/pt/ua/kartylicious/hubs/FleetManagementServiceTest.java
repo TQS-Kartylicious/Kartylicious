@@ -13,9 +13,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -134,6 +138,67 @@ class FleetManagementServiceTest {
     givenKart(21, KartStatus.RETIRED, false, false);
     assertThatThrownBy(() -> service().setKartActive("K-1", active))
         .hasMessage("Retired mini-karts cannot be reactivated.");
+  }
+
+  @ParameterizedTest
+  @MethodSource("eligibleKartStates")
+  @Requirement("KARTY-55")
+  void retiresEligibleKartsWithTheirReasonAndWithoutHubAssignment(
+      KartStatus status, int battery, boolean active) {
+    givenKart(battery, status, active, false);
+
+    var retired = service().retireKart("K-1", "end of life");
+
+    assertThat(retired.status()).isEqualTo(KartStatus.RETIRED);
+    assertThat(retired.active()).isFalse();
+    assertThat(retired.id()).isEqualTo("K-1");
+    assertThat(retired.retirementReason()).isEqualTo("end of life");
+    verify(hubs).retireKart("K-1", "end of life");
+  }
+
+  private static Stream<Arguments> eligibleKartStates() {
+    return Stream.of(
+        Arguments.of(KartStatus.AVAILABLE, 80, true),
+        Arguments.of(KartStatus.INACTIVE, 80, false),
+        Arguments.of(KartStatus.LOW_BATTERY, 19, true),
+        Arguments.of(KartStatus.IN_MAINTENANCE, 80, true));
+  }
+
+  @ParameterizedTest
+  @MethodSource("ineligibleKartStates")
+  @Requirement("KARTY-55")
+  void rejectsInUseReservedAndAlreadyRetiredKartsWithoutMutation(
+      KartStatus status, String message) {
+    givenKart(80, status, status != KartStatus.RETIRED, false);
+
+    assertThatThrownBy(() -> service().retireKart("K-1", "end of life"))
+        .hasMessage(message);
+
+    verify(hubs, never()).retireKart("K-1", "end of life");
+  }
+
+  private static Stream<Arguments> ineligibleKartStates() {
+    return Stream.of(
+        Arguments.of(
+            KartStatus.IN_USE,
+            "Cannot retire a mini-kart that is currently reserved or in use."),
+        Arguments.of(
+            KartStatus.RESERVED,
+            "Cannot retire a mini-kart that is currently reserved or in use."),
+        Arguments.of(KartStatus.RETIRED, "Mini-kart is already retired."));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "   "})
+  @Requirement("KARTY-55")
+  void rejectsMissingOrBlankRetirementReasonWithoutMutation(String reason) {
+    givenKart(80, KartStatus.AVAILABLE, true, false);
+
+    assertThatThrownBy(() -> service().retireKart("K-1", reason))
+        .hasMessage("Retirement reason is required.");
+
+    verify(hubs, never()).retireKart("K-1", reason);
   }
 
   private void givenKart(int battery, KartStatus status, boolean active, boolean fault) {

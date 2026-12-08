@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
-import { getManagedHubs, registerKart, saveHub, setKartActive } from '../api/fleetApi.js'
+import {
+  getManagedHubs,
+  getRetiredKarts,
+  registerKart,
+  retireKart,
+  saveHub,
+  setKartActive,
+} from '../api/fleetApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 
 const emptyHub = { name: '', address: '', capacity: '1' }
@@ -12,6 +19,7 @@ function reportedLocationLabel(kart, hubs) {
 export default function OperatorFleetManagement() {
   const { token } = useAuth()
   const [hubs, setHubs] = useState(null)
+  const [retiredKarts, setRetiredKarts] = useState([])
   const [editingHubId, setEditingHubId] = useState(null)
   const [hubForm, setHubForm] = useState(emptyHub)
   const [kartId, setKartId] = useState('')
@@ -19,11 +27,16 @@ export default function OperatorFleetManagement() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [retiringKart, setRetiringKart] = useState(null)
+  const [retirementReason, setRetirementReason] = useState('')
 
   useEffect(() => {
     let current = true
-    getManagedHubs(token).then((result) => {
-      if (current) setHubs(result)
+    Promise.all([getManagedHubs(token), getRetiredKarts(token)]).then(([managedHubs, retired]) => {
+      if (current) {
+        setHubs(managedHubs)
+        setRetiredKarts(retired)
+      }
     }).catch((failure) => {
       if (current) setError(failure.message)
     })
@@ -38,7 +51,12 @@ export default function OperatorFleetManagement() {
       const result = await operation()
       onSaved?.()
       setMessage(result.message)
-      setHubs(await getManagedHubs(token))
+      const [managedHubs, retired] = await Promise.all([
+        getManagedHubs(token),
+        getRetiredKarts(token),
+      ])
+      setHubs(managedHubs)
+      setRetiredKarts(retired)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -69,11 +87,39 @@ export default function OperatorFleetManagement() {
     applyChange(() => registerKart({ id: kartId, hubId: kartHubId }, token), () => setKartId(''))
   }
 
+  function beginRetirement(kart) {
+    setRetiringKart(kart)
+    setRetirementReason('')
+    setMessage('')
+    setError('')
+  }
+
+  function submitRetirement(event) {
+    event.preventDefault()
+    if (!retirementReason.trim()) {
+      setError('Retirement reason is required.')
+      return
+    }
+    applyChange(
+      () => retireKart(retiringKart.id, retirementReason, token),
+      () => {
+        setRetiringKart(null)
+        setRetirementReason('')
+      },
+    )
+  }
+
+  function cancelRetirement() {
+    setRetiringKart(null)
+    setRetirementReason('')
+    setError('')
+  }
+
   return (
     <section className="active-trips fleet-management" aria-labelledby="fleet-management-title">
       <h3 id="fleet-management-title">Fleet management</h3>
       {message && <p className="hub-message" role="status">{message}</p>}
-      {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
+      {error && !retiringKart && <p className="hub-message hub-message--error" role="alert">{error}</p>}
       {hubs === null && !error && <p role="status">Loading fleet…</p>}
 
       <form className="booking-panel" aria-labelledby="hub-form-title" onSubmit={submitHub}>
@@ -140,12 +186,55 @@ export default function OperatorFleetManagement() {
                       {kart.active ? 'Deactivate' : 'Activate'}
                     </button>
                   )}
+                  <button className="kart-select" type="button" disabled={busy}
+                    onClick={() => beginRetirement(kart)}>Retire Vehicle</button>
                 </li>
               ))}
             </ul>
           )}
         </article>
       ))}
+
+      <section className="fleet-management__retired" aria-labelledby="retired-fleet-title">
+        <h4 id="retired-fleet-title">Retired fleet</h4>
+        {retiredKarts.length === 0 && <p>No retired mini-karts.</p>}
+        {retiredKarts.length > 0 && (
+          <ul>
+            {retiredKarts.map((kart) => (
+              <li key={kart.id} aria-label={kart.id}>
+                <strong>{kart.id}</strong>
+                <span>{kart.batteryLevel}% · Retired · Inactive</span>
+                <span>Retirement reason: {kart.retirementReason}</span>
+                <button className="kart-select" type="button" disabled={busy}
+                  onClick={() => beginRetirement(kart)}>Retire Vehicle</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {retiringKart && (
+        <div className="fleet-management__retirement-backdrop">
+          <section className="booking-panel fleet-management__retirement-dialog"
+            role="dialog" aria-modal="true" aria-labelledby="retirement-dialog-title">
+            <h4 id="retirement-dialog-title">Retire Vehicle</h4>
+            <p>Retire mini-kart {retiringKart.id} permanently.</p>
+            {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
+            <form onSubmit={submitRetirement} noValidate>
+              <label>
+                Retirement reason
+                <textarea value={retirementReason} required rows="3"
+                  onChange={(event) => setRetirementReason(event.target.value)} />
+              </label>
+              <button className="booking-confirm" type="submit" disabled={busy}>
+                Confirm retirement
+              </button>
+              <button className="kart-select" type="button" disabled={busy}
+                onClick={cancelRetirement}>Cancel retirement</button>
+            </form>
+          </section>
+        </div>
+      )}
     </section>
   )
 }

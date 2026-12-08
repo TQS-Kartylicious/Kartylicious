@@ -24,6 +24,7 @@ import pt.ua.kartylicious.bookings.BookingRequest;
 import pt.ua.kartylicious.bookings.BookingService;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
@@ -45,6 +46,7 @@ class FleetManagementPersistenceIT {
   @Autowired private FleetTelemetryService telemetry;
   @Autowired private BookingService bookings;
   @Autowired private BookingRepository bookingRepository;
+  @Autowired private FaultService faults;
   @Autowired private RideService rides;
   @Autowired private UserAccountRepository users;
   @Autowired private JdbcTemplate jdbc;
@@ -194,6 +196,71 @@ class FleetManagementPersistenceIT {
         .hasMessage("Resolve critical faults before activating this mini-kart.");
     assertThat(currentKart(hub).criticalFault()).isTrue();
     assertThat(currentKart(hub).active()).isFalse();
+  }
+
+  @Test
+  @Requirement("KARTY-55")
+  void retirementPersistsReasonUnassignsKartAndReleasesCapacityPermanently() {
+    var hub = hub(2);
+    var kart = availableKart(hub);
+    var reason = "x".repeat(300);
+
+    fleet.retireKart(kart.id(), reason);
+
+    assertThat(jdbc.queryForObject(
+        "select status from karts where id = ?", String.class, kart.id())).isEqualTo("RETIRED");
+    assertThat(jdbc.queryForObject(
+        "select active from karts where id = ?", Boolean.class, kart.id())).isFalse();
+    assertThat(jdbc.queryForObject(
+        "select retirement_reason from karts where id = ?", String.class, kart.id()))
+        .isEqualTo(reason);
+    assertThat(jdbc.queryForObject(
+        "select hub_id is null from karts where id = ?", Boolean.class, kart.id())).isTrue();
+    assertThat(hubs.findById(hub.id()).orElseThrow()).satisfies(saved -> {
+      assertThat(saved.occupancy()).isZero();
+      assertThat(saved.karts()).isEmpty();
+    });
+    assertThat(hubs.findRetiredKarts()).anySatisfy(retired -> {
+      assertThat(retired.id()).isEqualTo(kart.id());
+      assertThat(retired.retirementReason()).isEqualTo(reason);
+    });
+    assertThatThrownBy(() -> fleet.setKartActive(kart.id(), true))
+        .hasMessage("Retired mini-karts cannot be reactivated.");
+
+    var starts = Instant.now().plusSeconds(60);
+    assertThatThrownBy(() -> bookings.book(new BookingRequest(
+        hub.id(), kart.id(), starts, starts.plusSeconds(60)), rider()))
+        .hasMessage("The kart is no longer available.");
+    assertThat(hubs.completeMaintenance(kart.id())).isFalse();
+    assertThat(jdbc.queryForObject(
+        "select status from karts where id = ?", String.class, kart.id())).isEqualTo("RETIRED");
+  }
+
+  @Test
+  @Requirement("KARTY-55")
+  void finalMaintenanceTicketTelemetryAndReservationReconciliationKeepKartRetired() {
+    var hub = hub(1);
+    var kart = availableKart(hub);
+    assertThat(hubs.reportCriticalFault(kart.id())).isTrue();
+    var operatorId = UUID.randomUUID();
+    users.save(new UserAccount(
+        operatorId, "operator-" + operatorId, operatorId + "@example.test", "unused",
+        UserRole.OPERATOR));
+    var ticket = faults.createTicket(kart.id(), "Synthetic retirement fixture", "NORMAL");
+    faults.assignTicket(ticket.id(), operatorId);
+
+    fleet.retireKart(kart.id(), "end of life");
+    faults.closeTicket(ticket.id(), operatorId, "Kart permanently decommissioned");
+    telemetry.ingest(new TelemetryObservation(
+        kart.id(), hub.id(), 10, true, true, Instant.now()));
+    assertThat(hubs.reconcileReservedKart(kart.id(), false)).isFalse();
+
+    assertThat(jdbc.queryForObject(
+        "select status from karts where id = ?", String.class, kart.id())).isEqualTo("RETIRED");
+    assertThat(jdbc.queryForObject(
+        "select active from karts where id = ?", Boolean.class, kart.id())).isFalse();
+    assertThat(jdbc.queryForObject(
+        "select hub_id is null from karts where id = ?", Boolean.class, kart.id())).isTrue();
   }
 
   private List<String> concurrently(Callable<?> first, Callable<?> second) throws Exception {
