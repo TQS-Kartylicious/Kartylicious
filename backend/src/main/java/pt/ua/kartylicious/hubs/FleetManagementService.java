@@ -4,9 +4,11 @@ import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 
@@ -72,7 +74,8 @@ public class FleetManagementService {
     try {
       hubs.insertKart(hubId, kart);
     } catch (DataIntegrityViolationException exception) {
-      // The identifier is the primary key. A concurrent insert at another hub can win.
+      // The identifier is the primary key. A concurrent insert at another hub can
+      // win.
       throw new Conflict(DUPLICATE_KART, exception);
     }
     return kart;
@@ -107,7 +110,8 @@ public class FleetManagementService {
     KartStatus status = KartStatus.INACTIVE;
     if (active) {
       status = bookings.hasUnexpiredReservation(kartId, clock.instant())
-          ? KartStatus.RESERVED : KartStatus.AVAILABLE;
+          ? KartStatus.RESERVED
+          : KartStatus.AVAILABLE;
     } else if (kart.status() == KartStatus.IN_MAINTENANCE) {
       status = KartStatus.IN_MAINTENANCE;
     }
@@ -129,7 +133,9 @@ public class FleetManagementService {
     if (reason == null || reason.isBlank()) {
       throw new Invalid("Retirement reason is required.");
     }
-    if (kart.status() == KartStatus.IN_USE || kart.status() == KartStatus.RESERVED) {
+    if (kart.status() == KartStatus.IN_USE
+        || kart.status() == KartStatus.RESERVED
+        || bookings.hasUnexpiredReservation(kartId, clock.instant())) {
       throw new Conflict("Cannot retire a mini-kart that is currently reserved or in use.");
     }
     if (kart.status() == KartStatus.RETIRED) {
