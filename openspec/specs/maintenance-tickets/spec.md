@@ -49,3 +49,11 @@ The system SHALL make a mini-kart available for new reservations after its final
 #### Scenario: Final ticket closes while the mini-kart is inactive
 - **WHEN** the assigned Service Operator closes the final ticket while the mini-kart is inactive
 - **THEN** the mini-kart remains unavailable for new reservations until it is safely activated
+
+### Requirement: Show open maintenance ticket details on the operator dashboard
+When open maintenance tickets are present, the maintenance section SHALL show each ticket's affected mini-kart, priority, assigned technician when present, and SLA deadline.
+
+#### Scenario: Service Operator views open maintenance ticket details
+- **GIVEN** I am logged in as a Service Operator and there are open maintenance tickets
+- **WHEN** I access the maintenance section of the dashboard
+- **THEN** I see the affected mini-karts, ticket priorities, assigned technicians, and SLA deadlines
