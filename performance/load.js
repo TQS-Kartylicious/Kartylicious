@@ -1,6 +1,6 @@
 import { sleep } from 'k6'
 import exec from 'k6/execution'
-import { Rate, Trend } from 'k6/metrics'
+import { Counter, Rate, Trend } from 'k6/metrics'
 import { json, request, requestMetrics, summaryTrendStats, writeSummary } from './common.js'
 
 const suite = __ENV.SUITE
@@ -16,11 +16,11 @@ const bookingSuccessRate = new Rate('booking_success_rate')
 const bookingPeakErrors = new Rate('booking_peak_http_5xx_rate')
 const discoveryPeakErrors = new Rate('discovery_peak_http_5xx_rate')
 const healthAvailability = new Rate('health_availability')
+const healthProbeOverruns = new Counter('health_probe_overruns')
 
 const load = { executor: 'constant-vus', vus: 50, duration: '90s', gracefulStop: '15s' }
 const probe = {
-  executor: 'constant-arrival-rate', rate: 1, timeUnit: '1s', duration: '60s',
-  preAllocatedVUs: 2, maxVUs: 10, gracefulStop: '10s',
+  executor: 'shared-iterations', vus: 1, iterations: 60, maxDuration: '65s', gracefulStop: '5s',
 }
 
 const thresholds = {
@@ -49,6 +49,8 @@ export const options = {
   thresholds: thresholds[suite],
   summaryTrendStats,
 }
+
+if (suite === 'health') options.thresholds.health_probe_overruns = ['count==0']
 
 if (suite === 'booking') {
   // Cancellation URLs contain a fresh booking ID. Keep one series per request outcome.
@@ -115,10 +117,15 @@ function discover(token, index, measured) {
 
 export default function () {
   if (suite === 'health') {
+    // Sample each of the 60 one-second slots once, including the slot starting at t=0.
+    const slotEnd = exec.scenario.startTime + (exec.scenario.iterationInTest + 1) * 1000
     const response = request('GET', '/actuator/health')
     const up = response.status === 200 && json(response)?.status === 'UP'
     recordBrowse(response, up)
     healthAvailability.add(up)
+    const remaining = slotEnd - Date.now()
+    healthProbeOverruns.add(Number(remaining < 0))
+    if (remaining > 0) sleep(remaining / 1000)
     return
   }
   const index = exec.vu.idInTest - 1
