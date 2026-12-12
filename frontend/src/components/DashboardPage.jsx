@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext.jsx'
 import HubDirectoryPage from './HubDirectoryPage.jsx'
 import OperatorFleetManagement from './OperatorFleetManagement.jsx'
 import OperatorMaintenance from './OperatorMaintenance.jsx'
+import MunicipalRulesPage from './MunicipalRulesPage.jsx'
 
 function DashboardPage({ username }) {
   const { logout, user } = useAuth()
@@ -56,6 +57,8 @@ function DashboardPage({ username }) {
                 <OperatorFleetManagement />
                 <OperatorMaintenance />
               </>
+            ) : user?.role === 'MUNICIPAL_WORKER' ? (
+              <MunicipalRulesPage />
             ) : (
               <p className="hub-message">
                 This account does not use the end-user rental dashboard.

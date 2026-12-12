@@ -216,7 +216,7 @@ class BookingPersistenceIT {
     assertThatCount("karts where id = 'K-101' and status = 'RESERVED'", 1);
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void acceptsSixtyMinutesAndRejectsSixtyOneMinutes() throws Exception {
     mockMvc
@@ -236,7 +236,7 @@ class BookingPersistenceIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 71)))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60"));
+        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60 minutes"));
 
     assertThatCount("bookings", 0);
   }
