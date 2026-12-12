@@ -12,6 +12,9 @@ public interface HubRepository {
 
   List<Kart> findRetiredKarts();
 
+  /** Returns every mini-kart that has not been retired, including unassigned ones. */
+  List<Kart> findNonRetiredKarts();
+
   Optional<Hub> findById(String id);
 
   boolean hubExists(String id);

@@ -21,3 +21,8 @@ export const getMunicipalHubs = (token) => request('/hubs', token)
 
 export const updateHubCapacity = (hubId, capacity, token) =>
   request(`/hubs/${encodeURIComponent(hubId)}/capacity`, token, 'PUT', { capacity })
+
+export function getBusinessKpis(startDate, endDate, token) {
+  const query = new URLSearchParams({ startDate, endDate })
+  return request(`/business-kpis?${query.toString()}`, token)
+}

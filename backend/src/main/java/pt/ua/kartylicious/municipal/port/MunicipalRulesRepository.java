@@ -14,4 +14,14 @@ public interface MunicipalRulesRepository {
 
   /** The caller holds the rule lock. */
   void updateMaximumReservationDurationMinutes(long minutes);
+
+  Optional<Long> findSlaAvailabilityTargetPercent();
+
+  void insertSlaAvailabilityTargetPercent(long percent);
+
+  /** The caller holds the rule lock. */
+  Optional<Long> lockSlaAvailabilityTargetPercent();
+
+  /** The caller holds the rule lock. */
+  void updateSlaAvailabilityTargetPercent(long percent);
 }

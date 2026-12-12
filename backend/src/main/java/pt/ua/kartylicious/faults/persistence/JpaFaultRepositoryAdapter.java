@@ -2,6 +2,7 @@ package pt.ua.kartylicious.faults.persistence;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,6 +43,23 @@ public class JpaFaultRepositoryAdapter implements FaultRepository {
     return entityManager
         .createQuery(
             "select t from JpaMaintenanceTicket t order by t.openedAt desc", JpaMaintenanceTicket.class)
+        .getResultList().stream()
+        .map(JpaMaintenanceTicket::toTicket)
+        .toList();
+  }
+
+  @Override
+  public List<MaintenanceTicket> findTicketsOpenedOrClosedBetween(
+      Instant fromInclusive, Instant toExclusive) {
+    return entityManager
+        .createQuery(
+            "select t from JpaMaintenanceTicket t "
+                + "where (t.openedAt >= :fromInclusive and t.openedAt < :toExclusive) "
+                + "or (t.closedAt >= :fromInclusive and t.closedAt < :toExclusive) "
+                + "order by t.openedAt",
+            JpaMaintenanceTicket.class)
+        .setParameter("fromInclusive", fromInclusive)
+        .setParameter("toExclusive", toExclusive)
         .getResultList().stream()
         .map(JpaMaintenanceTicket::toTicket)
         .toList();

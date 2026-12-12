@@ -7,6 +7,7 @@ import pt.ua.kartylicious.municipal.port.MunicipalRulesRepository;
 @Repository
 public class JpaMunicipalRuleRepositoryAdapter implements MunicipalRulesRepository {
   static final String MAXIMUM_RESERVATION_DURATION_KEY = "maximum-reservation-duration-minutes";
+  static final String SLA_AVAILABILITY_TARGET_KEY = "sla-availability-target-percent";
 
   private final SpringDataMunicipalRuleRepository repository;
 
@@ -40,5 +41,28 @@ public class JpaMunicipalRuleRepositoryAdapter implements MunicipalRulesReposito
     repository
         .lockByKey(MAXIMUM_RESERVATION_DURATION_KEY)
         .ifPresent(rule -> rule.setValue(minutes));
+  }
+
+  @Override
+  public Optional<Long> findSlaAvailabilityTargetPercent() {
+    return repository.findValueByKey(SLA_AVAILABILITY_TARGET_KEY);
+  }
+
+  @Override
+  public void insertSlaAvailabilityTargetPercent(long percent) {
+    repository.saveAndFlush(
+        new JpaMunicipalRuleEntity(SLA_AVAILABILITY_TARGET_KEY, percent));
+  }
+
+  @Override
+  public Optional<Long> lockSlaAvailabilityTargetPercent() {
+    return repository.lockByKey(SLA_AVAILABILITY_TARGET_KEY).map(JpaMunicipalRuleEntity::getValue);
+  }
+
+  @Override
+  public void updateSlaAvailabilityTargetPercent(long percent) {
+    repository
+        .lockByKey(SLA_AVAILABILITY_TARGET_KEY)
+        .ifPresent(rule -> rule.setValue(percent));
   }
 }

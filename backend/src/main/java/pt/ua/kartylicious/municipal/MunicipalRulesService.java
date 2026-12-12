@@ -33,10 +33,30 @@ public class MunicipalRulesService {
     return new RuleUpdate(positiveMinutes, "Rule updated.");
   }
 
+  @Transactional(readOnly = true)
+  public long slaAvailabilityTargetPercent() {
+    return rules
+        .findSlaAvailabilityTargetPercent()
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "The SLA availability target rule is not initialized."));
+  }
+
   @Transactional
   public void initializeMaximumReservationDuration(long defaultMinutes) {
     if (!rules.maximumReservationDurationExists()) {
       rules.insertMaximumReservationDurationMinutes(defaultMinutes);
+    }
+  }
+
+  @Transactional
+  public void initializeSlaAvailabilityTargetPercent(long configuredPercent) {
+    var persisted = rules.lockSlaAvailabilityTargetPercent();
+    if (persisted.isEmpty()) {
+      rules.insertSlaAvailabilityTargetPercent(configuredPercent);
+    } else if (persisted.get() != configuredPercent) {
+      rules.updateSlaAvailabilityTargetPercent(configuredPercent);
     }
   }
 

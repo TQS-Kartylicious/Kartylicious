@@ -1041,6 +1041,99 @@
   flex-wrap: wrap;
 }
 
+.municipal-kpis {
+  margin-bottom: 34px;
+}
+
+.municipal-kpis__intro {
+  margin: 0 0 14px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.municipal-kpis__filter {
+  margin-top: 0;
+}
+
+.municipal-kpis__status {
+  margin: 14px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.municipal-kpis__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.municipal-kpis__card {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.municipal-kpis__label {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.municipal-kpis__value {
+  margin: 8px 0 4px;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 32px;
+  font-weight: 400;
+  letter-spacing: -0.04em;
+}
+
+.municipal-kpis__target {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.municipal-kpis__sla {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.municipal-kpis__sla--met {
+  background: #eaf7ef;
+  color: #225c38;
+}
+
+.municipal-kpis__sla--breached {
+  background: #fff0f4;
+  color: var(--danger);
+}
+
+.municipal-kpis__sla--unavailable {
+  background: #f1f2f4;
+  color: var(--ink-soft);
+}
+
+.municipal-kpis__note {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .municipal-rules__current {
   margin: 0 0 8px;
   color: var(--ink);

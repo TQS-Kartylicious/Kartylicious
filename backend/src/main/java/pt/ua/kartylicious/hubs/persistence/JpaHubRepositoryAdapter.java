@@ -34,6 +34,13 @@ public class JpaHubRepositoryAdapter implements HubRepository {
   }
 
   @Override
+  public List<Kart> findNonRetiredKarts() {
+    return repository.findKartsExcludingStatus(KartStatus.RETIRED).stream()
+        .map(JpaKartEntity::toKart)
+        .toList();
+  }
+
+  @Override
   public Optional<Hub> findById(String id) {
     return repository.findById(id).map(JpaHubEntity::toHub);
   }

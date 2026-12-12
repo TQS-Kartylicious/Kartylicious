@@ -95,4 +95,55 @@ class MunicipalRulesServiceTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("The maximum reservation duration rule is not initialized.");
   }
+
+  @Test
+  @Requirement({"KARTY-45", "BR15"})
+  void readsThePersistedSlaAvailabilityTarget() {
+    when(repository.findSlaAvailabilityTargetPercent()).thenReturn(Optional.of(95L));
+
+    assertThat(service.slaAvailabilityTargetPercent()).isEqualTo(95);
+  }
+
+  @Test
+  @Requirement({"KARTY-45", "BR15"})
+  void initializesTheSlaAvailabilityTargetWhenItDoesNotExist() {
+    when(repository.lockSlaAvailabilityTargetPercent()).thenReturn(Optional.empty());
+
+    service.initializeSlaAvailabilityTargetPercent(95L);
+
+    verify(repository).insertSlaAvailabilityTargetPercent(95L);
+    verify(repository, never()).updateSlaAvailabilityTargetPercent(95L);
+  }
+
+  @Test
+  @Requirement({"KARTY-45", "BR15"})
+  void updatesThePersistedSlaAvailabilityTargetWhenTheConfigurationChanges() {
+    when(repository.lockSlaAvailabilityTargetPercent()).thenReturn(Optional.of(95L));
+
+    service.initializeSlaAvailabilityTargetPercent(90L);
+
+    verify(repository).updateSlaAvailabilityTargetPercent(90L);
+    verify(repository, never()).insertSlaAvailabilityTargetPercent(90L);
+  }
+
+  @Test
+  @Requirement({"KARTY-45", "BR15"})
+  void leavesThePersistedSlaAvailabilityTargetWhenTheConfigurationIsUnchanged() {
+    when(repository.lockSlaAvailabilityTargetPercent()).thenReturn(Optional.of(95L));
+
+    service.initializeSlaAvailabilityTargetPercent(95L);
+
+    verify(repository, never()).insertSlaAvailabilityTargetPercent(95L);
+    verify(repository, never()).updateSlaAvailabilityTargetPercent(95L);
+  }
+
+  @Test
+  @Requirement({"KARTY-45", "BR15"})
+  void failsClearlyWhenTheSlaTargetHasNotBeenInitialized() {
+    when(repository.findSlaAvailabilityTargetPercent()).thenReturn(Optional.empty());
+
+    assertThatThrownBy(service::slaAvailabilityTargetPercent)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("The SLA availability target rule is not initialized.");
+  }
 }

@@ -20,9 +20,19 @@ public class MunicipalRulesInitializer implements ApplicationRunner {
 
   @Override
   public void run(ApplicationArguments args) {
+    initialize(
+        () ->
+            rules.initializeMaximumReservationDuration(
+                properties.getMaximumReservationDurationMinutes()));
+    initialize(
+        () ->
+            rules.initializeSlaAvailabilityTargetPercent(
+                properties.getSlaAvailabilityTargetPercent()));
+  }
+
+  private void initialize(Runnable rule) {
     try {
-      rules.initializeMaximumReservationDuration(
-          properties.getMaximumReservationDurationMinutes());
+      rule.run();
     } catch (DataIntegrityViolationException concurrentInitialization) {
       // Another instance inserted the initial rule first; the persisted value wins.
     }
