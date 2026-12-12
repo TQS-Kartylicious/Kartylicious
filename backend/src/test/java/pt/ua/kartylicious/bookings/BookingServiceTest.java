@@ -24,11 +24,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
-import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -52,12 +52,15 @@ class BookingServiceTest {
 
   @Mock private ReservationLifecycleService reservationLifecycleService;
 
+  @Mock private MunicipalRulesService municipalRulesService;
+
   private BookingService bookingService;
 
   @BeforeEach
   void setUp() {
-    var municipalRules = new MunicipalRulesProperties();
-    municipalRules.setMaximumReservationDurationMinutes(60);
+    lenient()
+        .when(municipalRulesService.maximumReservationDurationMinutes())
+        .thenReturn(60L);
     bookingService =
         new BookingService(
             hubRepository,
@@ -65,7 +68,7 @@ class BookingServiceTest {
             paymentPort,
             userAccountRepository,
             reservationLifecycleService,
-            municipalRules,
+            municipalRulesService,
             Clock.fixed(NOW, ZoneOffset.UTC));
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     lenient()
@@ -117,7 +120,7 @@ class BookingServiceTest {
 
     assertThatThrownBy(() -> bookingService.book(request, FIRST_USER))
         .isInstanceOf(BookingValidationException.class)
-        .hasMessage("Maximum permitted rental duration: 60");
+        .hasMessage("Maximum permitted rental duration: 60 minutes");
 
     verify(bookingRepository, never()).save(any(Booking.class));
     verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
@@ -272,21 +275,11 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void usesTheConfiguredMaximumDuration() {
-    var municipalRules = new MunicipalRulesProperties();
-    municipalRules.setMaximumReservationDurationMinutes(30);
-    bookingService =
-        new BookingService(
-            hubRepository,
-            bookingRepository,
-            paymentPort,
-            userAccountRepository,
-            reservationLifecycleService,
-            municipalRules,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+    when(municipalRulesService.maximumReservationDurationMinutes()).thenReturn(30L);
 
     assertThatThrownBy(() -> bookingService.book(requestAt(10, 41), FIRST_USER))
         .isInstanceOf(BookingValidationException.class)
-        .hasMessage("Maximum permitted rental duration: 30");
+        .hasMessage("Maximum permitted rental duration: 30 minutes");
   }
 
   private void assertUnavailable() {

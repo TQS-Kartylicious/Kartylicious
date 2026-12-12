@@ -87,7 +87,7 @@ class BookingControllerTest {
   void returnsMaximumDurationMessageWhenBookingIsTooLong() throws Exception {
     when(bookingService.book(any(BookingRequest.class), eq(USER_ID)))
         .thenThrow(
-            new BookingValidationException("Maximum permitted rental duration: 60"));
+            new BookingValidationException("Maximum permitted rental duration: 60 minutes"));
 
     mockMvc
         .perform(
@@ -96,7 +96,7 @@ class BookingControllerTest {
                 .contentType("application/json")
                 .content(bookingJson()))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60"));
+        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60 minutes"));
   }
 
   @Requirement("KARTY-36")

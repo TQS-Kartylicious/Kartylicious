@@ -27,4 +27,4 @@ Feature: Reserve an available mini-kart
       When I select the "K-101" mini-kart
       And I choose a future start time and a duration of 61 minutes
       And I confirm the booking
-      Then the booking page shows "Maximum permitted rental duration: 60"
+      Then the booking page shows "Maximum permitted rental duration: 60 minutes"

@@ -236,7 +236,7 @@ class BookingPersistenceIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 71)))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60"));
+        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60 minutes"));
 
     assertThatCount("bookings", 0);
   }

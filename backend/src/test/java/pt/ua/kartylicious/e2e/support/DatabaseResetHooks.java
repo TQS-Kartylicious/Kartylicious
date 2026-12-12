@@ -7,6 +7,7 @@ public class DatabaseResetHooks {
 
   @Before(
       value = "@KARTY-35 or @KARTY-36 or @KARTY-37 or @KARTY-38 or @KARTY-39 or @KARTY-40"
+          + " or @KARTY-44"
           + " or @KARTY-51 or @KARTY-52 or @KARTY-53",
       order = 0)
   public void resetFleetState() throws Exception {
@@ -18,6 +19,9 @@ public class DatabaseResetHooks {
       stmt.executeUpdate("DELETE FROM bookings");
       stmt.executeUpdate("DELETE FROM maintenance_tickets");
       stmt.executeUpdate("DELETE FROM fault_reports");
+      stmt.executeUpdate(
+          "UPDATE municipal_rules SET rule_value = 60 "
+              + "WHERE rule_key = 'maximum-reservation-duration-minutes'");
       stmt.executeUpdate("UPDATE karts SET critical_fault = (id = 'K-303')");
       stmt.executeUpdate(
           "UPDATE karts SET hub_id = CASE "
