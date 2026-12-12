@@ -43,4 +43,9 @@ public class RideController {
       @AuthenticationPrincipal Jwt jwt) {
     return rideService.end(rideId, request, UUID.fromString(jwt.getSubject()));
   }
+
+  @GetMapping("/{rideId}/receipt")
+  public RideReceiptResponse receipt(@PathVariable UUID rideId, @AuthenticationPrincipal Jwt jwt) {
+    return rideService.receipt(rideId, UUID.fromString(jwt.getSubject()));
+  }
 }

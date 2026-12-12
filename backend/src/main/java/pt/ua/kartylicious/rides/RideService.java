@@ -60,6 +60,13 @@ public class RideService {
         .map(ride -> toResponse(ride, null));
   }
 
+  @Transactional(readOnly = true)
+  public RideReceiptResponse receipt(UUID rideId, UUID userId) {
+    return rideRepository.findCompletedByIdAndUser(rideId, userId)
+        .map(RideReceiptResponse::from)
+        .orElseThrow(RideNotFoundException::new);
+  }
+
   // This rejection happens before starting a kart or authorizing a deposit.
   @Transactional(noRollbackFor = LowBatteryException.class)
   public RideResponse start(RideRequest request, UUID userId) {
@@ -117,7 +124,7 @@ public class RideService {
         ? paymentPort.authorizeSecurityDeposit(userId, authorizationId)
         : paymentPort.hasAuthorizedDeposit(userId, authorizationId);
     if (!authorized) {
-      throw new RideDepositAuthorizationException();
+      throw new RideDepositAuthorizationException(validReservation == null);
     }
     var ride =
         new Ride(
@@ -175,7 +182,11 @@ public class RideService {
     if (endedAt.isBefore(ride.startedAt())) {
       throw new RideValidationException("Ride end time cannot precede its start time.");
     }
-    var finalCharge = calculateFinalCharge(ride.startedAt(), endedAt);
+    if (ride.paymentAuthorizationId() == null) {
+      throw new FinalPaymentException();
+    }
+    var fare = calculateFare(ride, endedAt);
+    var finalCharge = fare.total();
     var returnedStatus =
         returnedStatus(
             kart.active(), telemetry.batteryLevel(), kart.criticalFault() || telemetry.criticalFault());
@@ -186,9 +197,6 @@ public class RideService {
       returnedStatus = KartStatus.RESERVED;
     }
 
-    if (ride.paymentAuthorizationId() == null) {
-      throw new FinalPaymentException();
-    }
     if (!telemetryPort.lockVehicle(ride.kartId())) {
       throw new VehicleLockException();
     }
@@ -211,7 +219,8 @@ public class RideService {
             request.hubId(),
             finalCharge,
             ride.paymentAuthorizationId(),
-            RideStatus.COMPLETED);
+            RideStatus.COMPLETED,
+            fare);
     rideRepository.save(completedRide);
     return new RideCompletionResponse(
         ride.id(),
@@ -220,7 +229,8 @@ public class RideService {
         RideStatus.COMPLETED.name(),
         returnedStatus.name(),
         finalCharge,
-        "Ride completed.");
+        "Ride completed.",
+        fare);
   }
 
   private Kart findKart(String hubId, String kartId) {
@@ -245,21 +255,31 @@ public class RideService {
     return status == KartStatus.AVAILABLE || status == KartStatus.RESERVED;
   }
 
-  private BigDecimal calculateFinalCharge(Instant startedAt, Instant endedAt) {
-    var duration = Duration.between(startedAt, endedAt);
+  private RideFare calculateFare(Ride ride, Instant endedAt) {
+    var duration = Duration.between(ride.startedAt(), endedAt);
+    // Immediate rides authorize their own ID. Reserved rides use the booking's authorization.
+    var overtime = ride.id().equals(ride.paymentAuthorizationId())
+        ? duration.compareTo(Duration.ofMinutes(municipalRules.getMaximumRideDurationMinutes())) > 0
+        : endedAt.isAfter(reservationLifecycleService
+            .completedReservationEnd(ride.paymentAuthorizationId(), ride.userId())
+            .orElseThrow(RideCompletionException::new));
+
     var elapsedMinutes =
         BigDecimal.valueOf(duration.toMillis())
             .divide(BigDecimal.valueOf(60_000), 8, RoundingMode.HALF_UP);
-    var charge =
-        municipalRules
-            .getBaseFare()
-            .add(municipalRules.getPerMinuteRate().multiply(elapsedMinutes));
-    if (duration.compareTo(
-            Duration.ofMinutes(municipalRules.getMaximumRideDurationMinutes()))
-        > 0) {
-      charge = charge.add(municipalRules.getOvertimeFee());
-    }
-    return charge.setScale(2, RoundingMode.HALF_UP);
+    var baseFare = municipalRules.getBaseFare();
+    var subtotal = baseFare.add(municipalRules.getPerMinuteRate().multiply(elapsedMinutes));
+    var total = overtime ? subtotal.add(municipalRules.getOvertimeFee()) : subtotal;
+
+    // Differences between rounded subtotals preserve the existing total even at fractional cents.
+    var chargedBase = toCents(baseFare);
+    var chargedSubtotal = toCents(subtotal);
+    return new RideFare(
+        chargedBase, chargedSubtotal.subtract(chargedBase), toCents(total).subtract(chargedSubtotal));
+  }
+
+  private BigDecimal toCents(BigDecimal amount) {
+    return amount.setScale(2, RoundingMode.HALF_UP);
   }
 
   private KartStatus returnedStatus(

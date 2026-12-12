@@ -13,10 +13,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import com.jayway.jsonpath.JsonPath;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -46,6 +49,7 @@ import pt.ua.kartylicious.bookings.Booking;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.registration.UserAccount;
@@ -71,6 +75,7 @@ class RidePersistenceIT {
   @Autowired private BookingRepository bookingRepository;
   @Autowired private UserAccountRepository userAccountRepository;
   @Autowired private FaultService faultService;
+  @Autowired private MunicipalRulesProperties municipalRules;
   @Autowired private PlatformTransactionManager transactionManager;
   @MockitoBean private PaymentPort paymentPort;
 
@@ -441,6 +446,79 @@ class RidePersistenceIT {
         .captureFinalCharge(any(UUID.class), any(UUID.class), any(UUID.class), any());
   }
 
+  @Requirement("KARTY-43")
+  @Test
+  void receiptReturnsPersistedFareAfterRatesChangeAndRequiresItsOwner() throws Exception {
+    startRide("K-101", USER_ID).andExpect(status().isOk());
+    var rideId = activeRideId(USER_ID);
+    getReceipt(rideId, USER_ID, "END_USER").andExpect(status().isNotFound());
+
+    jdbcTemplate.update(
+        "update rides set started_at = current_timestamp - interval '61 minutes' where id = ?",
+        rideId);
+    reportTelemetry("K-101", HUB_ID, 84, false);
+    var completion = endRide(rideId, USER_ID, HUB_ID)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.fare.baseFare").value(2.00))
+        .andExpect(jsonPath("$.fare.durationCharge").isNumber())
+        .andExpect(jsonPath("$.fare.overtimeFee").value(3.00))
+        .andReturn();
+    var completed = JsonPath.parse(completion.getResponse().getContentAsString());
+    Map<String, Object> chargedFare = completed.read("$.fare");
+    Number finalCharge = completed.read("$.finalCharge");
+
+    var baseFare = municipalRules.getBaseFare();
+    var perMinuteRate = municipalRules.getPerMinuteRate();
+    var overtimeFee = municipalRules.getOvertimeFee();
+    municipalRules.setBaseFare(new BigDecimal("8.00"));
+    municipalRules.setPerMinuteRate(new BigDecimal("2.50"));
+    municipalRules.setOvertimeFee(new BigDecimal("9.00"));
+    try {
+      getReceipt(rideId, USER_ID, "END_USER")
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.id").value(rideId.toString()))
+          .andExpect(jsonPath("$.kartId").value("K-101"))
+          .andExpect(jsonPath("$.endHubId").value(HUB_ID))
+          .andExpect(jsonPath("$.finalCharge").value(finalCharge))
+          .andExpect(jsonPath("$.fare").value(chargedFare));
+    } finally {
+      municipalRules.setBaseFare(baseFare);
+      municipalRules.setPerMinuteRate(perMinuteRate);
+      municipalRules.setOvertimeFee(overtimeFee);
+    }
+
+    var otherRider = UUID.randomUUID();
+    var operator = UUID.randomUUID();
+    userAccountRepository.save(new UserAccount(
+        otherRider, "receipt-rider", "receipt-rider@example.test", "unused", UserRole.END_USER));
+    userAccountRepository.save(new UserAccount(
+        operator, "receipt-operator", "receipt-operator@example.test", "unused", UserRole.OPERATOR));
+
+    getReceipt(rideId, otherRider, "END_USER").andExpect(status().isNotFound());
+    getReceipt(rideId, operator, "OPERATOR").andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/rides/{rideId}/receipt", rideId))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Requirement("KARTY-43")
+  @Test
+  void legacyReceiptReturnsItsOriginalTotalWithoutInventingABreakdown() throws Exception {
+    var rideId = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        insert into rides (id, user_id, hub_id, kart_id, started_at, ended_at, end_hub_id,
+                           final_charge, status)
+        values (?, ?, ?, 'K-101', current_timestamp - interval '10 minutes', current_timestamp,
+                ?, 7.00, 'COMPLETED')
+        """,
+        rideId, USER_ID, HUB_ID, HUB_ID);
+
+    getReceipt(rideId, USER_ID, "END_USER")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.finalCharge").value(7.00))
+        .andExpect(jsonPath("$.fare").doesNotExist());
+  }
+
   @Requirement("KARTY-38")
   @Test
   void usesLatestBatteryBoundaryWhenCompletingRide() throws Exception {
@@ -685,14 +763,14 @@ class RidePersistenceIT {
         .isEqualTo(1);
   }
 
-  @Requirement("KARTY-37")
+  @Requirement({"KARTY-37", "KARTY-43"})
   @Test
   void immediateRideRequiresDepositAuthorization() throws Exception {
     when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
 
     startRide("K-101", USER_ID)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Security deposit authorization failed."));
+        .andExpect(jsonPath("$.message").value("Update your payment method"));
 
     assertThat(count("rides")).isZero();
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
@@ -807,6 +885,12 @@ class RidePersistenceIT {
   private UUID activeRideId(UUID userId) {
     return jdbcTemplate.queryForObject(
         "select id from rides where user_id = ? and status = 'ACTIVE'", UUID.class, userId);
+  }
+
+  private ResultActions getReceipt(UUID rideId, UUID userId, String role) throws Exception {
+    return mockMvc.perform(
+        get("/api/rides/{rideId}/receipt", rideId)
+            .header("Authorization", "Bearer " + token(userId, role)));
   }
 
   private void reportTelemetry(

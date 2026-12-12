@@ -256,10 +256,21 @@ function HubDirectoryPage() {
 
       {completedRide && (
         <section className="active-ride" role="status" aria-label="Ride completed">
-          <div>
-            <p className="eyebrow">RIDE COMPLETED</p>
-            <h3>{completedRide.message}</h3>
-            <p>Final charge: €{Number(completedRide.finalCharge).toFixed(2)}</p>
+          <h3>{completedRide.message}</h3>
+          <div className="ride-receipt">
+            {completedRide.fare && (
+              <dl className="ride-receipt__items">
+                <dt>Base fare</dt>
+                <dd>€{Number(completedRide.fare.baseFare).toFixed(2)}</dd>
+                <dt>Time charge</dt>
+                <dd>€{Number(completedRide.fare.durationCharge).toFixed(2)}</dd>
+                <dt>Overtime fee</dt>
+                <dd>€{Number(completedRide.fare.overtimeFee).toFixed(2)}</dd>
+              </dl>
+            )}
+            <p className="ride-receipt__total">
+              Final charge: €{Number(completedRide.finalCharge).toFixed(2)}
+            </p>
           </div>
         </section>
       )}

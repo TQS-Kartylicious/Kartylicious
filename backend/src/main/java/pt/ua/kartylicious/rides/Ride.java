@@ -14,7 +14,23 @@ public record Ride(
     String endHubId,
     BigDecimal finalCharge,
     UUID paymentAuthorizationId,
-    RideStatus status) {
+    RideStatus status,
+    RideFare fare) {
+
+  public Ride(
+      UUID id,
+      UUID userId,
+      String hubId,
+      String kartId,
+      Instant startedAt,
+      Instant endedAt,
+      String endHubId,
+      BigDecimal finalCharge,
+      UUID paymentAuthorizationId,
+      RideStatus status) {
+    this(id, userId, hubId, kartId, startedAt, endedAt, endHubId, finalCharge,
+        paymentAuthorizationId, status, null);
+  }
 
   public Ride(
       UUID id,
