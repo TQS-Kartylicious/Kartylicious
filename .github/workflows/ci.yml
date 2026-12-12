@@ -71,3 +71,41 @@ jobs:
           -Dsonar.projectKey=TQS-Kartylicious_Kartylicious
           -Dsonar.host.url=https://sonarcloud.io
           -Dsonar.qualitygate.wait=true
+
+  container-scan:
+    name: Container scan (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend, fleet-simulator]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Build application image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker build --tag "kartylicious-ci:${IMAGE}" "$IMAGE"
+          docker save --output "$RUNNER_TEMP/karty-image.tar" "kartylicious-ci:${IMAGE}"
+
+      - name: Scan OS and application dependencies
+        shell: bash
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$RUNNER_TEMP/karty-image.tar,target=/scan/image.tar,readonly" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --format table --no-progress --exit-code 1 2>&1 | tee "$RUNNER_TEMP/trivy-report.txt"
+
+      - name: Upload scan findings
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: trivy-${{ matrix.image }}
+          path: ${{ runner.temp }}/trivy-report.txt
+          retention-days: 7
