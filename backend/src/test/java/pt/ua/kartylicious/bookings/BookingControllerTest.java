@@ -82,7 +82,7 @@ class BookingControllerTest {
             USER_ID);
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void returnsMaximumDurationMessageWhenBookingIsTooLong() throws Exception {
     when(bookingService.book(any(BookingRequest.class), eq(USER_ID)))

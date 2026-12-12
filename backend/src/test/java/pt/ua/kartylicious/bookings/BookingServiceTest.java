@@ -113,7 +113,7 @@ class BookingServiceTest {
     verify(bookingRepository).save(any(Booking.class));
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void rejectsAReservationLongerThanTheMaximumDuration() {
     var request = requestAt(10, 71);
@@ -272,7 +272,7 @@ class BookingServiceTest {
     verify(paymentPort).authorizeSecurityDeposit(any(), any());
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void usesTheConfiguredMaximumDuration() {
     when(municipalRulesService.maximumReservationDurationMinutes()).thenReturn(30L);

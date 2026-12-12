@@ -21,7 +21,7 @@ Feature: Reserve an available mini-kart
 
   Rule: A booking cannot exceed the municipality's maximum trip duration
 
-    @BR3
+    @BR3 @KARTY-44
     Scenario: Reject a booking longer than the permitted duration
       Given the "K-101" mini-kart is available at the "Central Square" municipal hub
       When I select the "K-101" mini-kart

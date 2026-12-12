@@ -216,7 +216,7 @@ class BookingPersistenceIT {
     assertThatCount("karts where id = 'K-101' and status = 'RESERVED'", 1);
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void acceptsSixtyMinutesAndRejectsSixtyOneMinutes() throws Exception {
     mockMvc
