@@ -1,5 +1,6 @@
 package pt.ua.kartylicious.rides;
 
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -34,6 +35,11 @@ public class RideController {
     return rideService.activeRide(UUID.fromString(jwt.getSubject()))
         .map(ResponseEntity::ok)
         .orElseGet(() -> ResponseEntity.noContent().build());
+  }
+
+  @GetMapping
+  public List<RideReceiptResponse> history(@AuthenticationPrincipal Jwt jwt) {
+    return rideService.history(UUID.fromString(jwt.getSubject()));
   }
 
   @PatchMapping("/{rideId}")

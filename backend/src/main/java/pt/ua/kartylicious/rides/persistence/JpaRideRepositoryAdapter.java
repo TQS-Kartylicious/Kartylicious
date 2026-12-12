@@ -35,6 +35,14 @@ public class JpaRideRepositoryAdapter implements RideRepository {
   }
 
   @Override
+  public List<Ride> findCompletedByUser(UUID userId) {
+    return repository.findByUserIdAndStatusOrderByEndedAtDescIdAsc(userId, RideStatus.COMPLETED)
+        .stream()
+        .map(JpaRideEntity::toRide)
+        .toList();
+  }
+
+  @Override
   public Optional<Ride> lockById(UUID rideId) {
     return repository.lockById(rideId).map(JpaRideEntity::toRide);
   }

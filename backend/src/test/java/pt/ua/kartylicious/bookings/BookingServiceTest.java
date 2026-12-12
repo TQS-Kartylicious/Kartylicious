@@ -32,6 +32,7 @@ import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.rides.FareCalculator;
 
 @ExtendWith(MockitoExtension.class)
 class BookingServiceTest {
@@ -60,6 +61,7 @@ class BookingServiceTest {
     municipalRules.setMaximumReservationDurationMinutes(60);
     bookingService =
         new BookingService(
+            new FareCalculator(municipalRules),
             hubRepository,
             bookingRepository,
             paymentPort,
@@ -98,6 +100,21 @@ class BookingServiceTest {
     verify(paymentPort).authorizeSecurityDeposit(any(), any());
     verify(hubRepository).reserveKart(HUB_ID, KART_ID);
     verify(bookingRepository).save(any(Booking.class));
+  }
+
+  @Requirement("KARTY-41")
+  @Test
+  void projectsTheReservedDurationWithoutCapturingPayment() {
+    var window = requestAt(10, 40);
+    var booking = new Booking(
+        UUID.randomUUID(), FIRST_USER, HUB_ID, KART_ID, window.startsAt(), window.endsAt(),
+        BookingStatus.ACTIVE);
+    when(reservationLifecycleService.activeByUser(FIRST_USER)).thenReturn(List.of(booking));
+
+    var response = bookingService.activeBookings(FIRST_USER).getFirst();
+
+    assertThat(response.projectedCharge()).isEqualByComparingTo("8.50");
+    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
   }
 
   @Requirement("KARTY-36")
@@ -276,6 +293,7 @@ class BookingServiceTest {
     municipalRules.setMaximumReservationDurationMinutes(30);
     bookingService =
         new BookingService(
+            new FareCalculator(municipalRules),
             hubRepository,
             bookingRepository,
             paymentPort,

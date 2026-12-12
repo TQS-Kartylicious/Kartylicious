@@ -14,6 +14,8 @@ interface SpringDataRideRepository extends JpaRepository<JpaRideEntity, UUID> {
 
   Optional<JpaRideEntity> findByIdAndUserIdAndStatus(UUID id, UUID userId, RideStatus status);
 
+  List<JpaRideEntity> findByUserIdAndStatusOrderByEndedAtDescIdAsc(UUID userId, RideStatus status);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select r from JpaRideEntity r where r.id = :rideId")
   Optional<JpaRideEntity> lockById(UUID rideId);

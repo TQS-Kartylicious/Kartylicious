@@ -118,6 +118,12 @@ retain their original `finalCharge` and have no fare breakdown.
 Settlement records one simulated fare charge and closes its hold. The
 simulator tracks authorization status without a monetary deposit balance.
 
+An End User can read their completed rides through `GET /api/rides`, newest
+first. These entries use the saved receipt amounts. The active ride response
+includes an estimate priced at the time of the request. Active reservations
+include a projection for their full booked duration. The dashboard labels
+these separately from charges already paid.
+
 ## Production deployment
 
 Every push to `main` runs the CI checks. When they pass, the separate CD

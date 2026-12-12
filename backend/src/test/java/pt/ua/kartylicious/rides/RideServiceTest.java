@@ -70,6 +70,7 @@ class RideServiceTest {
     municipalRules.setMaximumRideDurationMinutes(60);
     rideService =
         new RideService(
+            new FareCalculator(municipalRules),
             hubRepository,
             reservationLifecycleService,
             rideRepository,
@@ -196,6 +197,22 @@ class RideServiceTest {
     verify(telemetryPort, never()).lockVehicle(any());
     verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
     verify(rideRepository, never()).save(any());
+  }
+
+  @Requirement("KARTY-41")
+  @Test
+  void activeRideEstimateUsesTheReservationCutoffAndCurrentDuration() {
+    var ride = new Ride(
+        RIDE_ID, USER_ID, HUB_ID, KART_ID, NOW.minusSeconds(600), null, null, null,
+        AUTHORIZATION_ID, RideStatus.ACTIVE);
+    when(rideRepository.findActiveByUser(USER_ID)).thenReturn(List.of(ride));
+    when(reservationLifecycleService.completedReservationEnd(AUTHORIZATION_ID, USER_ID))
+        .thenReturn(Optional.of(NOW.minusSeconds(1)));
+
+    var response = rideService.activeRide(USER_ID).orElseThrow();
+
+    assertThat(response.estimatedCharge()).isEqualByComparingTo("10.00");
+    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
   }
 
   @Requirement("KARTY-43")

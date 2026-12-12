@@ -1166,6 +1166,55 @@
   cursor: wait;
 }
 
+.active-trips .active-booking,
+.active-booking .active-trip__actions {
+  flex-wrap: wrap;
+}
+
+.active-trip__details {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.trip-history {
+  margin-top: 24px;
+}
+
+.trip-history h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.trip-history__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trip-history__list > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.trip-history__list h4,
+.trip-history__list p {
+  margin: 0;
+}
+
+.trip-history__list summary {
+  margin: 4px 0;
+  cursor: pointer;
+}
+
 .kart-start {
   display: block;
   width: 100%;
