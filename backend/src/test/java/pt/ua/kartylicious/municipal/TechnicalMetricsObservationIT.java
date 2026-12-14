@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -24,6 +25,7 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -39,6 +41,7 @@ import pt.ua.kartylicious.hubs.HubDirectoryService;
 import pt.ua.kartylicious.hubs.TelemetrySnapshot;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
 import pt.ua.kartylicious.observability.RollingApiMetrics;
+import pt.ua.kartylicious.observability.TelemetryMetricsState;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -47,11 +50,13 @@ import pt.ua.kartylicious.rides.RideStatus;
 import pt.ua.kartylicious.rides.port.RideRepository;
 
 @SpringBootTest
+@ActiveProfiles("e2e")
 @AutoConfigureMockMvc
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class TechnicalMetricsObservationIT {
   private static final String METRICS = "/api/municipal/technical-metrics";
+  private static final String METRICS_RESET = "/internal/e2e/technical-metrics/reset";
   private static final String HUB_ID = "central-square";
 
   @Container
@@ -65,6 +70,7 @@ class TechnicalMetricsObservationIT {
   @Autowired private BookingRepository bookings;
   @Autowired private RideRepository rides;
   @Autowired private RollingApiMetrics apiMetrics;
+  @Autowired private TelemetryMetricsState telemetryMetrics;
   @MockitoBean private HubDirectoryService hubDirectory;
   @MockitoBean private TelemetryPort telemetry;
 
@@ -228,6 +234,63 @@ class TechnicalMetricsObservationIT {
     var afterMetricsEndpoint = apiMetrics.snapshot(Instant.now());
     assertThat(afterMetricsEndpoint.eligibleRequests()).isEqualTo(observed.eligibleRequests());
     assertThat(afterMetricsEndpoint.serverErrors()).isEqualTo(observed.serverErrors());
+  }
+
+  @Test
+  @Requirement({"KARTY-47", "BR12"})
+  void e2eMetricsResetRequiresAdminAndClearsInMemoryObservations() throws Exception {
+    var endUserId = createUser(UserRole.END_USER);
+    var municipalWorkerId = createUser(UserRole.MUNICIPAL_WORKER);
+    var adminId = createUser(UserRole.ADMIN);
+    when(hubDirectory.getHub(HUB_ID))
+        .thenReturn(
+            new HubDirectoryService.HubDetails(HUB_ID, "Central Square", "Main Street", List.of()));
+
+    mockMvc
+        .perform(
+            get("/api/hubs/{hubId}", HUB_ID).header("Authorization", bearer(endUserId)))
+        .andExpect(status().isOk());
+    telemetryMetrics.recordAppliedReceipt(Instant.now());
+    telemetryMetrics.recordProcessingLag(Duration.ofMillis(400));
+    var beforeDeniedReset = apiMetrics.snapshot(Instant.now());
+    assertThat(beforeDeniedReset.hubDetailP95Millis()).isNotNull();
+    var telemetryBeforeDeniedReset =
+        telemetryMetrics.snapshot(Instant.now(), Duration.ofSeconds(5), Duration.ofSeconds(5));
+    assertThat(telemetryBeforeDeniedReset.lastAppliedReceiptAt()).isNotNull();
+    assertThat(telemetryBeforeDeniedReset.lastProcessingLag()).isEqualTo(Duration.ofMillis(400));
+
+    mockMvc.perform(post(METRICS_RESET)).andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(
+            post(METRICS_RESET).header("Authorization", bearer(municipalWorkerId)))
+        .andExpect(status().isForbidden());
+    var afterDeniedReset = apiMetrics.snapshot(Instant.now());
+    assertThat(afterDeniedReset.hubDetailP95Millis())
+        .isEqualTo(beforeDeniedReset.hubDetailP95Millis());
+    assertThat(afterDeniedReset.eligibleRequests())
+        .isEqualTo(beforeDeniedReset.eligibleRequests());
+    var telemetryAfterDeniedReset =
+        telemetryMetrics.snapshot(Instant.now(), Duration.ofSeconds(5), Duration.ofSeconds(5));
+    assertThat(telemetryAfterDeniedReset.lastAppliedReceiptAt())
+        .isEqualTo(telemetryBeforeDeniedReset.lastAppliedReceiptAt());
+    assertThat(telemetryAfterDeniedReset.lastProcessingLag())
+        .isEqualTo(telemetryBeforeDeniedReset.lastProcessingLag());
+
+    mockMvc
+        .perform(post(METRICS_RESET).header("Authorization", bearer(adminId)))
+        .andExpect(status().isNoContent());
+    var afterAdminReset = apiMetrics.snapshot(Instant.now());
+    assertThat(afterAdminReset.bookingP95Millis()).isNull();
+    assertThat(afterAdminReset.hubListP95Millis()).isNull();
+    assertThat(afterAdminReset.hubDetailP95Millis()).isNull();
+    assertThat(afterAdminReset.eligibleRequests()).isZero();
+    assertThat(afterAdminReset.serverErrors()).isZero();
+    var telemetryAfterAdminReset =
+        telemetryMetrics.snapshot(Instant.now(), Duration.ofSeconds(5), Duration.ofSeconds(5));
+    assertThat(telemetryAfterAdminReset.lastAppliedReceiptAt()).isNull();
+    assertThat(telemetryAfterAdminReset.lastProcessingLag()).isNull();
+    assertThat(telemetryAfterAdminReset.freshnessMessage())
+        .isEqualTo("No recent telemetry received.");
   }
 
   private UUID createUser(UserRole role) {

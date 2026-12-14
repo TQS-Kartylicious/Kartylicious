@@ -7,6 +7,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.options.RequestOptions;
+import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -85,6 +86,17 @@ public class TechnicalMetricsSteps {
   private String replacementMetricsToken;
   private int requestsAtReplacementPoll;
   private int headersBeforeReplacement;
+
+  @Before(value = "@KARTY-47", order = 10001)
+  public void resetMetricsBeforeScenario() throws Exception {
+    var response =
+        page()
+            .request()
+            .post(
+                E2eSupport.backendUrl() + "/internal/e2e/technical-metrics/reset",
+                RequestOptions.create().setHeader("Authorization", "Bearer " + adminToken()));
+    assertThat(response.status()).isEqualTo(204);
+  }
 
   @Given("I am observing requests to the technical metrics endpoint")
   public void observeTechnicalMetricsRequests() {
@@ -293,19 +305,7 @@ public class TechnicalMetricsSteps {
     previousMetricsToken =
         (String) page().evaluate("() => sessionStorage.getItem('kartylicious.auth.token')");
 
-    var adminEmail =
-        E2eSupport.environmentOr("e2e.admin.email", "E2E_ADMIN_EMAIL", "admin@kartylicious.test");
-    var adminPassword =
-        E2eSupport.environmentOr(
-            "e2e.admin.password", "E2E_ADMIN_PASSWORD", "change-me-admin-pass");
-    var adminLogin =
-        page()
-            .request()
-            .post(
-                E2eSupport.baseUrl() + "/api/auth/login",
-                RequestOptions.create().setData(Map.of("user", adminEmail, "password", adminPassword)));
-    assertThat(adminLogin.status()).isEqualTo(200);
-    var adminToken = JSON.readTree(adminLogin.text()).path("token").asText();
+    var adminToken = adminToken();
     var suffix = UUID.randomUUID();
     var username = "municipal-poll-" + suffix;
     var email = username + "@example.test";
@@ -446,6 +446,24 @@ public class TechnicalMetricsSteps {
             page()
                 .evaluate("() => window.__technicalMetricsMock.requests"))
         .intValue();
+  }
+
+  private String adminToken() throws Exception {
+    var adminEmail =
+        E2eSupport.environmentOr("e2e.admin.email", "E2E_ADMIN_EMAIL", "admin@kartylicious.test");
+    var adminPassword =
+        E2eSupport.environmentOr(
+            "e2e.admin.password", "E2E_ADMIN_PASSWORD", "change-me-admin-pass");
+    var login =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/auth/login",
+                RequestOptions.create().setData(Map.of("user", adminEmail, "password", adminPassword)));
+    assertThat(login.status()).isEqualTo(200);
+    var token = JSON.readTree(login.text()).path("token").asText();
+    assertThat(token).isNotBlank();
+    return token;
   }
 
   private Page page() {

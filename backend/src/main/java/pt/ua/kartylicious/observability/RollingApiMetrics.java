@@ -103,6 +103,13 @@ public class RollingApiMetrics implements ObservationHandler<ServerRequestObserv
         serverErrors);
   }
 
+  synchronized void reset() {
+    requests.clear();
+    latencySamples.values().forEach(TreeMap::clear);
+    eligibleRequests = 0;
+    serverErrors = 0;
+  }
+
   private void purge(Instant windowStartInclusive) {
     while (!requests.isEmpty()
         && requests.peek().completedAt().isBefore(windowStartInclusive)) {
