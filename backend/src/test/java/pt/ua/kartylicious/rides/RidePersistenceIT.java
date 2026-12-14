@@ -86,6 +86,19 @@ class RidePersistenceIT {
     registry.add("municipal.rules.maximum-ride-duration-minutes", () -> "60");
   }
 
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void immediateRideWithoutMethodDoesNotStartKartOrCreateRide() throws Exception {
+    startRide("K-101", USER_ID)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+
+    assertThat(count("rides")).isZero();
+    assertThat(count("payment_authorizations")).isZero();
+    assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+  }
+
   @BeforeEach
   void resetRideState() {
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -130,6 +143,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   void activeRideReadReturnsOnlyTheRidersPersistedActiveRide() throws Exception {
     fetchFaultData("/api/rides/active", USER_ID, "END_USER").andExpect(status().isNoContent());
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
     fetchFaultData("/api/rides/active", USER_ID, "END_USER")
@@ -169,6 +183,8 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   void twoConsecutiveReservationsCanBothStartAndCompleteAtTheirPickupHub() throws Exception {
     var nextRider = createFaultTestUser(UserRole.END_USER);
+    allowPaymentMethod(USER_ID);
+    allowPaymentMethod(nextRider);
     var boundary = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(1200).plusNanos(750);
     var first = reserve(USER_ID, boundary.minusSeconds(600), boundary);
     var second = reserve(nextRider, boundary, boundary.plusSeconds(600));
@@ -203,6 +219,7 @@ class RidePersistenceIT {
   }
 
   private UUID reserve(UUID userId, Instant startsAt, Instant endsAt) throws Exception {
+    allowPaymentMethod(userId);
     mockMvc.perform(
             post("/api/bookings")
                 .header("Authorization", "Bearer " + token(userId, "END_USER"))
@@ -212,6 +229,10 @@ class RidePersistenceIT {
                     """.formatted(startsAt, endsAt)))
         .andExpect(status().isOk());
     return bookingRepository.findActiveByUser(userId).getFirst().id();
+  }
+
+  private void allowPaymentMethod(UUID userId) {
+    when(paymentPort.hasPaymentMethod(userId)).thenReturn(true);
   }
 
   private ResultActions startReservation(UUID userId, UUID bookingId) throws Exception {
@@ -324,6 +345,7 @@ class RidePersistenceIT {
   @Test
   @Requirement("KARTY-39")
   void criticalFaultDuringRideKeepsKartInUseUntilItReturnsToMaintenance() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
     reportTelemetry("K-101", HUB_ID, 84, false);
@@ -343,6 +365,7 @@ class RidePersistenceIT {
   @Test
   @Requirement("KARTY-39")
   void criticalReportWaitsForTheRideStartLockAndPreservesTheStartedRide() throws Exception {
+    allowPaymentMethod(USER_ID);
     var rideStarted = new CountDownLatch(1);
     var reporting = new CountDownLatch(1);
     try (var executor = Executors.newFixedThreadPool(2)) {
@@ -419,6 +442,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void completesRideLocksKartAndCapturesFinalCharge() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-102", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
     reportTelemetry("K-102", HUB_ID, 20, false);
@@ -444,6 +468,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void usesLatestBatteryBoundaryWhenCompletingRide() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var firstRideId = activeRideId(USER_ID);
     reportTelemetry("K-101", HUB_ID, 19, false);
@@ -470,6 +495,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void rejectsUnauthorizedAndFullDestinationHubs() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
     reportTelemetry("K-101", HUB_ID, 84, false);
@@ -495,6 +521,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void rejectsAnotherUserAndDuplicateCompletionWithoutDuplicateCharge() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
     reportTelemetry("K-101", HUB_ID, 84, false);
@@ -518,12 +545,13 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void calculatesOvertimeAndRollsBackStateWhenPaymentFails() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
+    reportTelemetry("K-101", HUB_ID, 84, false);
     jdbcTemplate.update(
         "update rides set started_at = current_timestamp - interval '61 minutes' where id = ?",
         rideId);
-    reportTelemetry("K-101", HUB_ID, 84, false);
 
     endRide(rideId, USER_ID, HUB_ID)
         .andExpect(status().isOk())
@@ -550,6 +578,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-38")
   @Test
   void rejectsMissingAndPreRideTelemetryEvidence() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
 
@@ -582,6 +611,8 @@ class RidePersistenceIT {
             "karty-38-concurrent-user@example.com",
             "not-used",
             UserRole.END_USER));
+    allowPaymentMethod(USER_ID);
+    allowPaymentMethod(secondUserId);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     startRide("K-102", secondUserId).andExpect(status().isOk());
     var firstRideId = activeRideId(USER_ID);
@@ -621,6 +652,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-37")
   @Test
   void startsRideOnAvailableKartAndPersistsInUseState() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.kartId").value("K-101"))
@@ -634,6 +666,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-37")
   @Test
   void acceptsTheTwentyPercentBatteryBoundary() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-102", USER_ID)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("ACTIVE"));
@@ -641,7 +674,7 @@ class RidePersistenceIT {
     assertThat(count("karts where id = 'K-102' and status = 'IN_USE'")).isEqualTo(1);
   }
 
-  @Requirement("KARTY-37")
+  @Requirement({"KARTY-37", "KARTY-42", "BR7"})
   @Test
   void startsRideOnTheUsersReservedKart() throws Exception {
     bookingRepository.save(
@@ -688,6 +721,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-37")
   @Test
   void immediateRideRequiresDepositAuthorization() throws Exception {
+    allowPaymentMethod(USER_ID);
     when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
 
     startRide("K-101", USER_ID)
@@ -713,6 +747,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-37")
   @Test
   void rejectsASecondActiveRideForTheSameUser() throws Exception {
+    allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
 
     startRide("K-102", USER_ID)
@@ -747,6 +782,7 @@ class RidePersistenceIT {
   @Requirement("KARTY-37")
   @Test
   void concurrentRequestsForTheSameUserCreateOnlyOneRide() throws Exception {
+    allowPaymentMethod(USER_ID);
     var ready = new CountDownLatch(2);
     var start = new CountDownLatch(1);
 

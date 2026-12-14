@@ -11,6 +11,7 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import java.time.LocalDateTime;
+import java.time.Year;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
@@ -42,6 +43,7 @@ public class RideSteps {
     page().getByLabel("Password").fill(PASSWORD);
     page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Create account")).click();
     page().waitForURL("**/dashboard");
+    configurePaymentMethod();
     assertThat(
         page().getByRole(
             AriaRole.HEADING, new Page.GetByRoleOptions().setName("Find your mini-kart")))
@@ -65,6 +67,18 @@ public class RideSteps {
     page().waitForURL("**/dashboard");
   }
 
+  @When("my current payment method is removed from the test fixture")
+  public void removeCurrentPaymentMethodFromFixture() throws Exception {
+    try (var connection = E2eDatabaseSupport.openConnection();
+        var statement =
+            connection.prepareStatement(
+                "delete from payment_methods where user_id = "
+                    + "(select id from user_accounts where email = ?)")) {
+      statement.setString(1, riderEmail);
+      org.assertj.core.api.Assertions.assertThat(statement.executeUpdate()).isEqualTo(1);
+    }
+  }
+
   @When("I select the {string} mini-kart for an immediate ride")
   public void selectKartForImmediateRide(String kartId) {
     kartCard(kartId)
@@ -75,10 +89,16 @@ public class RideSteps {
 
   @When("I click {string} for the {string} mini-kart")
   public void clickStartRide(String buttonName, String kartId) {
-    kartCard(kartId)
-        .getByRole(
-            AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(buttonName).setExact(true))
-        .click();
+    page().waitForResponse(
+        response ->
+            response.request().method().equals("POST")
+                && response.url().endsWith("/api/rides"),
+        () ->
+            kartCard(kartId)
+                .getByRole(
+                    AriaRole.BUTTON,
+                    new Locator.GetByRoleOptions().setName(buttonName).setExact(true))
+                .click());
   }
 
   @When("I reserve the {string} mini-kart for an immediate ride")
@@ -88,11 +108,20 @@ public class RideSteps {
         .getByLabel("Start time")
         .fill(LocalDateTime.now().plusMinutes(10).format(DATE_TIME_FORMATTER));
     page().getByLabel("Duration (minutes)").fill("30");
-    page()
-        .getByRole(
-            AriaRole.BUTTON,
-            new Page.GetByRoleOptions().setName("Confirm booking").setExact(true))
-        .click();
+    var bookingResponse =
+        page().waitForResponse(
+            response ->
+                response.request().method().equals("POST")
+                    && response.url().endsWith("/api/bookings"),
+            () ->
+                page()
+                    .getByRole(
+                        AriaRole.BUTTON,
+                        new Page.GetByRoleOptions().setName("Confirm booking").setExact(true))
+                    .click());
+    org.assertj.core.api.Assertions.assertThat(bookingResponse.status())
+        .as(bookingResponse.text())
+        .isEqualTo(200);
     assertThat(
         page().getByText("Booking confirmed.", new Page.GetByTextOptions().setExact(true)))
         .isVisible();
@@ -101,11 +130,21 @@ public class RideSteps {
 
   @When("I click {string} for my reserved mini-kart")
   public void clickReservedRide(String buttonName) {
-    page()
-        .getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"))
-        .getByRole(
-            AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(buttonName).setExact(true))
-        .click();
+    var rideResponse =
+        page().waitForResponse(
+            response ->
+                response.request().method().equals("POST")
+                    && response.url().endsWith("/api/rides"),
+            () ->
+                page()
+                    .getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"))
+                    .getByRole(
+                        AriaRole.BUTTON,
+                        new Locator.GetByRoleOptions().setName(buttonName).setExact(true))
+                    .click());
+    org.assertj.core.api.Assertions.assertThat(rideResponse.status())
+        .as(rideResponse.text())
+        .isEqualTo(200);
   }
 
   @Given("the {string} mini-kart has latest telemetry battery at {int} percent")
@@ -271,6 +310,30 @@ public class RideSteps {
       case "University Gardens" -> "university-gardens";
       default -> throw new IllegalArgumentException("Unknown hub: " + hubName);
     };
+  }
+
+  private void configurePaymentMethod() {
+    var token = page().evaluate("sessionStorage.getItem('kartylicious.auth.token')");
+    var response =
+        page()
+            .request()
+            .put(
+                E2eSupport.baseUrl() + "/api/account/payment-method",
+                RequestOptions.create()
+                    .setHeader("Authorization", "Bearer " + token)
+                    .setData(
+                        Map.of(
+                            "cardNumber",
+                            "4242424242424242",
+                            "expirationMonth",
+                            12,
+                            "expirationYear",
+                            Year.now().getValue() + 2,
+                            "cvv",
+                            "123")));
+    if (response.status() != 200) {
+      throw new AssertionError("Could not configure the ride E2E payment method.");
+    }
   }
 
   private void makeReservationCurrent(String kartId) throws Exception {

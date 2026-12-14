@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -45,6 +47,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
@@ -90,6 +93,7 @@ class BookingPersistenceIT {
   void resetBookingState() {
     jdbcTemplate.update("delete from payment_settlements");
     jdbcTemplate.update("delete from payment_authorizations");
+    jdbcTemplate.update("delete from payment_methods");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -125,6 +129,7 @@ class BookingPersistenceIT {
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"hubId\":\"riverside-park\",\"kartId\":\"K-101\"}"))
         .andExpect(status().isConflict());
+    ensurePaymentMethod(rider);
     mockMvc.perform(post("/api/bookings").header("Authorization", token)
             .contentType(MediaType.APPLICATION_JSON)
             .content(bookingJson(FIRST_KART_ID, 30, 50).replace(HUB_ID, "riverside-park")))
@@ -194,6 +199,7 @@ class BookingPersistenceIT {
   @Requirement("KARTY-36")
   @Test
   void confirmedBookingIsPersistedListedAsActiveAndReservesTheKart() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
     mockMvc
         .perform(
             post("/api/bookings")
@@ -216,9 +222,10 @@ class BookingPersistenceIT {
     assertThatCount("karts where id = 'K-101' and status = 'RESERVED'", 1);
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void acceptsSixtyMinutesAndRejectsSixtyOneMinutes() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
     mockMvc
         .perform(
             post("/api/bookings")
@@ -229,6 +236,7 @@ class BookingPersistenceIT {
         .andExpect(jsonPath("$.message").value("Booking confirmed."));
 
     resetBookingState();
+    ensurePaymentMethod(FIRST_USER_ID);
     mockMvc
         .perform(
             post("/api/bookings")
@@ -236,7 +244,7 @@ class BookingPersistenceIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 71)))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60"));
+        .andExpect(jsonPath("$.message").value("Maximum permitted rental duration: 60 minutes"));
 
     assertThatCount("bookings", 0);
   }
@@ -245,6 +253,7 @@ class BookingPersistenceIT {
   @Test
   void rejectsAnOverlappingBookingButAllowsAConsecutiveBooking() throws Exception {
     var secondUserId = createEndUser("second");
+    ensurePaymentMethod(FIRST_USER_ID);
     var firstToken = bearer(endUserToken(FIRST_USER_ID, "END_USER"));
     var secondToken = bearer(endUserToken(secondUserId, "END_USER"));
 
@@ -261,6 +270,8 @@ class BookingPersistenceIT {
             "karty-32-second-user@example.com",
             "not-used",
             UserRole.END_USER));
+    ensurePaymentMethod(FIRST_USER_ID);
+    ensurePaymentMethod(secondUserId);
 
     postBooking(firstToken, FIRST_KART_ID, 10, 20).andExpect(status().isOk());
     postBooking(secondToken, FIRST_KART_ID, 20, 30)
@@ -273,6 +284,7 @@ class BookingPersistenceIT {
   @Requirement("KARTY-36")
   @Test
   void enforcesTheTwentyPercentBatteryBoundary() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), "K-102", 10, 20)
         .andExpect(status().isOk());
 
@@ -287,6 +299,7 @@ class BookingPersistenceIT {
   @Requirement("KARTY-36")
   @Test
   void failedDepositAuthorizationDoesNotCreateAReservation() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
     doReturn(false).when(paymentPort).authorizeSecurityDeposit(any(), any());
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
@@ -295,6 +308,137 @@ class BookingPersistenceIT {
 
     assertThatCount("bookings", 0);
     assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void missingMethodBlocksNewBookingAndImmediateRideWithoutCreatingOperations() throws Exception {
+    mockMvc
+        .perform(post("/api/bookings")
+            .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(bookingJson(FIRST_KART_ID, 10, 20)))
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+
+    mockMvc
+        .perform(post("/api/rides")
+            .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"hubId\":\"central-square\",\"kartId\":\"K-101\"}"))
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+
+    assertThatCount("bookings", 0);
+    assertThatCount("rides", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertKartStatus("AVAILABLE");
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR12"})
+  void paymentMethodCanBeAddedUpdatedAndReadWithoutExposingSensitiveValues() throws Exception {
+    var authorization = endUserBearer(FIRST_USER_ID);
+    mockMvc
+        .perform(get("/api/account/payment-method").header("Authorization", authorization))
+        .andExpect(status().isNoContent());
+
+    mockMvc
+        .perform(put("/api/account/payment-method")
+            .header("Authorization", authorization)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(paymentMethodJson("4111111111111111", "123")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value("Payment method saved."))
+        .andExpect(jsonPath("$.brand").value("Visa"))
+        .andExpect(jsonPath("$.lastFour").value("1111"))
+        .andExpect(jsonPath("$.paymentToken").doesNotExist())
+        .andExpect(jsonPath("$.cardNumber").doesNotExist())
+        .andExpect(jsonPath("$.cvv").doesNotExist());
+
+    mockMvc
+        .perform(put("/api/account/payment-method")
+            .header("Authorization", authorization)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(paymentMethodJson("5555555555554444", "321")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value("Payment method saved."))
+        .andExpect(jsonPath("$.brand").value("Mastercard"))
+        .andExpect(jsonPath("$.lastFour").value("4444"))
+        .andExpect(jsonPath("$.token").doesNotExist());
+
+    mockMvc
+        .perform(get("/api/account/payment-method").header("Authorization", authorization))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.brand").value("Mastercard"))
+        .andExpect(jsonPath("$.lastFour").value("4444"))
+        .andExpect(jsonPath("$.token").doesNotExist());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void invalidPaymentMethodUpdateRetainsTheExistingMethod() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
+    var originalToken = paymentToken(FIRST_USER_ID);
+    var originalSummary = paymentPort.findPaymentMethod(FIRST_USER_ID).orElseThrow();
+
+    mockMvc
+        .perform(put("/api/account/payment-method")
+            .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(paymentMethodJson("4111111111111112", "123")))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+
+    assertThat(paymentToken(FIRST_USER_ID)).isEqualTo(originalToken);
+    assertThat(paymentPort.findPaymentMethod(FIRST_USER_ID)).contains(originalSummary);
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR12"})
+  void paymentMethodApiRequiresAnEndUserAndScopesDataToAuthenticatedUser() throws Exception {
+    var otherUser = createEndUser("payment-owner");
+    ensurePaymentMethod(otherUser);
+
+    mockMvc
+        .perform(get("/api/account/payment-method"))
+        .andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(put("/api/account/payment-method")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(paymentMethodJson("4111111111111111", "123")))
+        .andExpect(status().isUnauthorized());
+
+    for (var role : List.of(UserRole.OPERATOR, UserRole.MUNICIPAL_WORKER, UserRole.ADMIN)) {
+      var staff = createUser("staff", role);
+      mockMvc
+          .perform(get("/api/account/payment-method")
+              .header("Authorization", endUserBearer(staff)))
+          .andExpect(status().isForbidden());
+    }
+
+    mockMvc
+        .perform(get("/api/account/payment-method")
+            .header("Authorization", endUserBearer(FIRST_USER_ID)))
+        .andExpect(status().isNoContent());
+    assertThat(paymentPort.hasPaymentMethod(otherUser)).isTrue();
+    assertThat(paymentPort.hasPaymentMethod(FIRST_USER_ID)).isFalse();
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void reservedRideStartsAfterCurrentMethodIsReplacedByNoMethod() throws Exception {
+    var bookingId = createReservation();
+    makeReservationCurrent(bookingId);
+    jdbcTemplate.update("delete from payment_methods where user_id = ?", FIRST_USER_ID);
+
+    startReservedRide(bookingId).andExpect(status().isOk());
+
+    assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
+        .isEqualTo(BookingStatus.COMPLETED);
+    assertThatCount("rides where payment_authorization_id = '" + bookingId + "'", 1);
+    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
+    verify(paymentPort, times(1)).authorizeSecurityDeposit(FIRST_USER_ID, bookingId);
   }
 
   @Requirement("KARTY-36")
@@ -338,6 +482,8 @@ class BookingPersistenceIT {
   @Test
   void concurrentOverlappingRequestsCreateOnlyOneBooking() throws Exception {
     var secondUserId = createEndUser("concurrent-second");
+    ensurePaymentMethod(FIRST_USER_ID);
+    ensurePaymentMethod(secondUserId);
     var firstToken = bearer(endUserToken(FIRST_USER_ID, "END_USER"));
     var secondToken = bearer(endUserToken(secondUserId, "END_USER"));
     var ready = new CountDownLatch(2);
@@ -433,6 +579,7 @@ class BookingPersistenceIT {
   void cancellingKeepsTheKartReservedForAnotherBooking() throws Exception {
     var bookingId = createReservation();
     var otherUser = createEndUser("next-reservation");
+    ensurePaymentMethod(otherUser);
     postBooking(endUserBearer(otherUser), FIRST_KART_ID, 30, 50).andExpect(status().isOk());
     var nextBookingId = bookingRepository.findActiveByUser(otherUser).getFirst().id();
 
@@ -541,8 +688,28 @@ class BookingPersistenceIT {
   }
 
   private UUID createReservation() throws Exception {
+    ensurePaymentMethod(FIRST_USER_ID);
     postBooking(endUserBearer(FIRST_USER_ID), FIRST_KART_ID, 10, 30).andExpect(status().isOk());
     return bookingRepository.findActiveByUser(FIRST_USER_ID).getFirst().id();
+  }
+
+  private void ensurePaymentMethod(UUID userId) {
+    if (!paymentPort.hasPaymentMethod(userId)) {
+      paymentPort.savePaymentMethod(
+          userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
+    }
+  }
+
+  private String paymentMethodJson(String cardNumber, String cvv) {
+    return """
+        {"cardNumber":"%s","expirationMonth":12,"expirationYear":2099,"cvv":"%s"}
+        """
+        .formatted(cardNumber, cvv);
+  }
+
+  private UUID paymentToken(UUID userId) {
+    return jdbcTemplate.queryForObject(
+        "select payment_token from payment_methods where user_id = ?", UUID.class, userId);
   }
 
   @Test

@@ -5,6 +5,7 @@ import LoginPage from './components/LoginPage.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
 import RegistrationPage from './components/RegistrationPage.jsx'
 import AdminUsersPage from './components/AdminUsersPage.jsx'
+import PaymentSettingsPage from './components/PaymentSettingsPage.jsx'
 import './App.css'
 
 function App() {
@@ -43,6 +44,26 @@ function AppRoutes() {
 
   if (pathname === '/login') {
     return <LoginPage />
+  }
+
+  if (pathname === '/account/payment-method') {
+    if (!token) {
+      window.history.replaceState({}, '', '/login')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      return null
+    }
+    if (isSessionLoading) return null
+    if (!user) {
+      window.history.replaceState({}, '', '/login')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      return null
+    }
+    if (user.role !== 'END_USER') {
+      window.history.replaceState({}, '', '/dashboard')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      return null
+    }
+    return <PaymentSettingsPage />
   }
 
   if (pathname === '/admin/users') {

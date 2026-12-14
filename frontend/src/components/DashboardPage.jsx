@@ -3,6 +3,9 @@ import { useAuth } from '../auth/AuthContext.jsx'
 import HubDirectoryPage from './HubDirectoryPage.jsx'
 import OperatorFleetManagement from './OperatorFleetManagement.jsx'
 import OperatorMaintenance from './OperatorMaintenance.jsx'
+import MunicipalBusinessKpis from './MunicipalBusinessKpis.jsx'
+import MunicipalTechnicalMetrics from './MunicipalTechnicalMetrics.jsx'
+import MunicipalRulesPage from './MunicipalRulesPage.jsx'
 
 function DashboardPage({ username }) {
   const { logout, user } = useAuth()
@@ -56,6 +59,12 @@ function DashboardPage({ username }) {
                 <OperatorFleetManagement />
                 <OperatorMaintenance />
               </>
+            ) : user?.role === 'MUNICIPAL_WORKER' ? (
+              <>
+                <MunicipalBusinessKpis />
+                <MunicipalTechnicalMetrics />
+                <MunicipalRulesPage />
+              </>
             ) : (
               <p className="hub-message">
                 This account does not use the end-user rental dashboard.
@@ -67,6 +76,11 @@ function DashboardPage({ username }) {
         <a className="dashboard-link" href="/">
           Back to Kartylicious <span aria-hidden="true">↗</span>
         </a>
+        {isEndUser && (
+          <a className="dashboard-link" href="/account/payment-method">
+            Payment Settings
+          </a>
+        )}
         {user?.role === 'ADMIN' && (
           <a className="dashboard-link" href="/admin/users">
             User management

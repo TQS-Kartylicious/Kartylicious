@@ -52,9 +52,20 @@ jobs:
           -Dexec.classpathScope=test
           -Dexec.args="install --with-deps chromium"
 
-      - name: Run e2e tests
+      - name: Run isolated KARTY-47 empty-metrics scenario
         working-directory: backend
-        run: ./mvnw -B -Pe2e verify
+        run: |
+          set -euo pipefail
+          ./mvnw -B clean -Pe2e -Dit.test=CucumberSuite \
+            -Dcucumber.filter.tags=@KARTY-47-empty-metrics verify
+          cp target/xray-reports/TEST-cucumber.xml \
+            target/xray-reports/TEST-cucumber-empty-metrics.xml
+
+      - name: Run remaining e2e tests
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          ./mvnw -B -Pe2e '-Dcucumber.filter.tags=not @KARTY-47-empty-metrics' verify
 
       - name: Upload test reports
         if: always()

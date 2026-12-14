@@ -38,6 +38,7 @@ import pt.ua.kartylicious.bookings.BookingRequest;
 import pt.ua.kartylicious.bookings.BookingService;
 import pt.ua.kartylicious.bookings.ReservationLifecycleService;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.FleetTelemetryService;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
@@ -89,6 +90,7 @@ class PersistentPaymentIT {
   void resetSyntheticState() {
     jdbc.update("delete from payment_settlements");
     jdbc.update("delete from payment_authorizations");
+    jdbc.update("delete from payment_methods");
     jdbc.update("delete from rides");
     jdbc.update("delete from bookings");
     jdbc.update("""
@@ -105,6 +107,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement("KARTY-38")
   void reservationAuthorizationCanSettleADifferentRideIdempotently() {
+    configurePaymentMethod(USER);
     var hold = UUID.randomUUID();
     var ride = UUID.randomUUID();
     assertThat(payments.authorizeSecurityDeposit(USER, hold)).isTrue();
@@ -124,6 +127,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement("KARTY-38")
   void finalSettlementRequiresAnExistingUsersAuthorization() {
+    configurePaymentMethod(USER);
     var hold = UUID.randomUUID();
     var ride = UUID.randomUUID();
     var stranger = UUID.randomUUID();
@@ -144,6 +148,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement("KARTY-38")
   void finalSettlementRejectsMissingLegacyAuthorizationReferenceAndInvalidAmounts() {
+    configurePaymentMethod(USER);
     var ride = UUID.randomUUID();
     assertThat(payments.captureFinalCharge(USER, null, ride, FARE)).isFalse();
     var hold = UUID.randomUUID();
@@ -159,6 +164,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement({"KARTY-36", "KARTY-37"})
   void configuredDeclineCreatesNeitherBookingNorRideNorHold() {
+    configurePaymentMethod(DECLINED);
     assertThatThrownBy(() -> bookings.book(window(10, 20), DECLINED))
         .hasMessage("Security deposit authorization failed.");
     assertThatThrownBy(() -> rides.start(new RideRequest(HUB, KART), DECLINED))
@@ -211,6 +217,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement("KARTY-38")
   void rolledBackRideCompletionRestoresAuthorizationAndParkingAndCanBeRetriedWithOvertime() {
+    configurePaymentMethod(USER);
     var ride = rides.start(new RideRequest(HUB, KART), USER).id();
     prepareReturn(ride, 61);
     transaction().executeWithoutResult(tx -> {
@@ -236,6 +243,7 @@ class PersistentPaymentIT {
   @ValueSource(booleans = {true, false})
   @Requirement({"KARTY-36", "KARTY-37"})
   void databaseFailureRollsBackHoldAndNewBookingOrRide(boolean booking) {
+    configurePaymentMethod(USER);
     assertThatThrownBy(() -> transaction().executeWithoutResult(tx -> {
       var operation = booking ? reserve() : rides.start(new RideRequest(HUB, KART), USER).id();
       assertThat(authorizationStatus(operation)).isEqualTo("AUTHORIZED");
@@ -388,6 +396,7 @@ class PersistentPaymentIT {
   @Test
   @Requirement("KARTY-38")
   void replacementAdapterCanReadAndSettlePreviouslyCommittedHold() {
+    configurePaymentMethod(USER);
     var hold = UUID.randomUUID();
     var ride = UUID.randomUUID();
     assertThat(payments.authorizeSecurityDeposit(USER, hold)).isTrue();
@@ -405,6 +414,7 @@ class PersistentPaymentIT {
   @ValueSource(booleans = {true, false})
   @Requirement("KARTY-38")
   void onlyOneConcurrentConflictingSettlementWins(boolean sameAuthorization) throws Exception {
+    configurePaymentMethod(USER);
     var firstHold = UUID.randomUUID();
     var firstRide = UUID.randomUUID();
     var secondHold = sameAuthorization ? firstHold : UUID.randomUUID();
@@ -443,7 +453,92 @@ class PersistentPaymentIT {
   }
 
   private UUID reserve() {
+    configurePaymentMethod(USER);
     return bookings.book(window(10, 20), USER).id();
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void missingMethodBlocksNewBookingAndImmediateRideWithoutChangingKartOrCreatingHolds() {
+    assertThatThrownBy(() -> bookings.book(window(10, 20), USER))
+        .hasMessage("Add a payment method first.");
+    assertThatThrownBy(() -> rides.start(new RideRequest(HUB, KART), USER))
+        .hasMessage("Add a payment method first.");
+
+    assertThat(count("bookings")).isZero();
+    assertThat(count("rides")).isZero();
+    assertThat(count("payment_authorizations")).isZero();
+    assertThat(kartStatus()).isEqualTo("AVAILABLE");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacementTokenIsUsedForNewAuthorizationsWithoutChangingExistingHold() {
+    configurePaymentMethod(USER);
+    var existingHold = UUID.randomUUID();
+    assertThat(payments.authorizeSecurityDeposit(USER, existingHold)).isTrue();
+    var originalStatus = authorizationStatus(existingHold);
+    var originalToken = currentPaymentToken(USER);
+
+    var updated =
+        payments.savePaymentMethod(
+            USER, new PaymentCardDetails("5555555555554444", 12, 2099, "321"));
+    var replacementToken = currentPaymentToken(USER);
+    var nextHold = UUID.randomUUID();
+
+    assertThat(updated.brand()).isEqualTo("Mastercard");
+    assertThat(replacementToken).isNotEqualTo(originalToken);
+    assertThat(payments.authorizeSecurityDeposit(USER, nextHold)).isTrue();
+    assertThat(authorizationStatus(nextHold)).isEqualTo("AUTHORIZED");
+    assertThat(authorizationStatus(existingHold)).isEqualTo(originalStatus);
+    assertThat(count("payment_methods")).isEqualTo(1);
+    assertThat(count("payment_authorizations")).isEqualTo(2);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void invalidMethodUpdatePreservesExistingTokenAndMetadata() {
+    configurePaymentMethod(USER);
+    var originalToken = currentPaymentToken(USER);
+    var originalMethod = payments.findPaymentMethod(USER).orElseThrow();
+
+    assertThatThrownBy(
+            () ->
+                payments.savePaymentMethod(
+                    USER, new PaymentCardDetails("4111111111111112", 12, 2099, "123")))
+        .hasMessage("Invalid card details");
+
+    assertThat(currentPaymentToken(USER)).isEqualTo(originalToken);
+    assertThat(payments.findPaymentMethod(USER)).contains(originalMethod);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void paymentMethodTableContainsNoCardNumberOrCvvColumns() {
+    var columns =
+        jdbc.queryForList(
+            """
+            select column_name from information_schema.columns
+            where table_name = 'payment_methods'
+            """,
+            String.class);
+
+    assertThat(columns)
+        .contains("user_id", "payment_token", "brand", "last_four",
+            "expiration_month", "expiration_year")
+        .doesNotContain("card_number", "pan", "cvv", "cvc");
+  }
+
+  private void configurePaymentMethod(UUID userId) {
+    if (!payments.hasPaymentMethod(userId)) {
+      payments.savePaymentMethod(
+          userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
+    }
+  }
+
+  private UUID currentPaymentToken(UUID userId) {
+    return jdbc.queryForObject(
+        "select payment_token from payment_methods where user_id = ?", UUID.class, userId);
   }
 
   private void makeCurrent(UUID booking) {

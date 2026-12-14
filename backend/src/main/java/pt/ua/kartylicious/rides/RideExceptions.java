@@ -32,7 +32,11 @@ class ActiveRideException extends RideException {
 
 class RideDepositAuthorizationException extends RideException {
   RideDepositAuthorizationException() {
-    super("Security deposit authorization failed.");
+    this("Security deposit authorization failed.");
+  }
+
+  RideDepositAuthorizationException(String message) {
+    super(message);
   }
 }
 

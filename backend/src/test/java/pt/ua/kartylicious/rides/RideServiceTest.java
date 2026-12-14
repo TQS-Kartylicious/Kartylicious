@@ -358,6 +358,7 @@ class RideServiceTest {
   @Test
   @Requirement("KARTY-37")
   void startsAnAvailableRideAndStartsTheTripTimer() {
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
 
     var response = rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
@@ -437,6 +438,7 @@ class RideServiceTest {
   @Test
   @Requirement("KARTY-37")
   void acceptsExactlyTwentyPercentBattery() {
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 20, KartStatus.AVAILABLE, true, false));
 
     rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
@@ -510,6 +512,7 @@ class RideServiceTest {
   @Test
   @Requirement("KARTY-37")
   void rejectsAnImmediateRideWhenDepositAuthorizationFails() {
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
 
@@ -521,8 +524,50 @@ class RideServiceTest {
   }
 
   @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void rejectsImmediateRideWithoutPaymentMethodBeforeStartingKart() {
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(false);
+
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+        .isInstanceOf(RideDepositAuthorizationException.class)
+        .hasMessage("Add a payment method first.");
+
+    verify(hubRepository, never()).startKart(any(), any(), any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(rideRepository, never()).save(any());
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void startsReservedRideWithExistingHoldWithoutCurrentPaymentMethod() {
+    var booking =
+        new Booking(
+            AUTHORIZATION_ID,
+            USER_ID,
+            HUB_ID,
+            KART_ID,
+            NOW.minusSeconds(60),
+            NOW.plusSeconds(600),
+            BookingStatus.ACTIVE);
+    when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
+        .thenReturn(List.of(booking));
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+
+    var response =
+        rideService.start(new RideRequest(HUB_ID, KART_ID, AUTHORIZATION_ID), USER_ID);
+
+    assertThat(response.status()).isEqualTo(RideStatus.ACTIVE.name());
+    verify(paymentPort).hasAuthorizedDeposit(USER_ID, AUTHORIZATION_ID);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).hasPaymentMethod(USER_ID);
+    verify(rideRepository).save(any(Ride.class));
+  }
+
+  @Test
   @Requirement("KARTY-37")
   void propagatesImmediateRidePersistenceFailureToRollBackTheDeposit() {
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     doThrow(new IllegalStateException("database unavailable"))
         .when(rideRepository)

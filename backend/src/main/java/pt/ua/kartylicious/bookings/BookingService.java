@@ -11,10 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
-import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @Service
@@ -24,7 +25,7 @@ public class BookingService {
   private final PaymentPort paymentPort;
   private final UserAccountRepository userAccountRepository;
   private final ReservationLifecycleService reservationLifecycleService;
-  private final MunicipalRulesProperties municipalRules;
+  private final MunicipalRulesService municipalRules;
   private final Clock clock;
 
   public BookingService(
@@ -33,7 +34,7 @@ public class BookingService {
       PaymentPort paymentPort,
       UserAccountRepository userAccountRepository,
       ReservationLifecycleService reservationLifecycleService,
-      MunicipalRulesProperties municipalRules,
+      MunicipalRulesService municipalRules,
       Clock clock) {
     this.hubRepository = hubRepository;
     this.bookingRepository = bookingRepository;
@@ -69,9 +70,16 @@ public class BookingService {
     }
     if (Stream.concat(activeBookings.stream(), elsewhere.stream())
         .anyMatch(existing -> overlaps(existing, startsAt, endsAt))) {
-      throw new KartUnavailableException();
+      throw new KartUnavailableException(true);
     }
-    if (!hubRepository.reserveKart(request.hubId(), request.kartId())) {
+    if (!paymentPort.hasPaymentMethod(userId)) {
+      throw new DepositAuthorizationException("Add a payment method first.");
+    }
+    var reservationResult = hubRepository.reserveKart(request.hubId(), request.kartId());
+    if (reservationResult == KartReservationResult.IN_USE) {
+      throw new KartUnavailableException(true);
+    }
+    if (reservationResult != KartReservationResult.RESERVED) {
       throw new KartUnavailableException();
     }
 
@@ -110,11 +118,11 @@ public class BookingService {
     if (!startsAt.isAfter(clock.instant())) {
       throw new BookingValidationException("Booking start time must be in the future.");
     }
-    var maximumDurationMinutes = municipalRules.getMaximumReservationDurationMinutes();
+    var maximumDurationMinutes = municipalRules.maximumReservationDurationMinutes();
     var duration = Duration.between(startsAt, endsAt);
     if (duration.compareTo(Duration.ofMinutes(maximumDurationMinutes)) > 0) {
       throw new BookingValidationException(
-          "Maximum permitted rental duration: " + maximumDurationMinutes);
+          "Maximum permitted rental duration: " + maximumDurationMinutes + " minutes");
     }
   }
 

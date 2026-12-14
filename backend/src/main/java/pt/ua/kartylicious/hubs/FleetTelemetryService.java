@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.hubs.TelemetryRecordResult;
 
 @Service
 public class FleetTelemetryService {
@@ -24,7 +25,7 @@ public class FleetTelemetryService {
   }
 
   @Transactional
-  public void ingest(TelemetryObservation reading) {
+  public TelemetryRecordResult ingest(TelemetryObservation reading) {
     var now = clock.instant();
     if (reading.recordedAt() == null || reading.recordedAt().isAfter(now)
         || reading.batteryLevel() < 0 || reading.batteryLevel() > 100) {
@@ -41,8 +42,10 @@ public class FleetTelemetryService {
     var normalized = new TelemetryObservation(
         reading.kartId(), reading.hubId(), reading.batteryLevel(), reading.locked(),
         reading.criticalFault(), reading.recordedAt().truncatedTo(ChronoUnit.MICROS));
-    if (hubs.recordTelemetry(normalized, hasReservation)) {
+    var result = hubs.recordTelemetry(normalized, hasReservation);
+    if (result.newCriticalFaultOpened()) {
       faults.reportCriticalTelemetry(reading.kartId(), normalized.recordedAt());
     }
+    return result;
   }
 }

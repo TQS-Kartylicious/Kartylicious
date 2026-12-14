@@ -58,9 +58,12 @@ disables scheduled expiry and MQTT and leaves the broker and simulator stopped.
 ```sh
 docker compose -p kartylicious-fixtures -f docker-compose.yml -f docker-compose.fixtures.yml up -d --build --wait && (
   cd backend && \
-  E2E_DB_URL=jdbc:postgresql://127.0.0.1:5432/kartylicious_e2e \
-  E2E_DB_USER=kartylicious_e2e E2E_DB_PASSWORD=kartylicious_e2e_only \
-  ./mvnw -B -Pe2e verify
+  export E2E_DB_URL=jdbc:postgresql://127.0.0.1:5432/kartylicious_e2e \
+    E2E_DB_USER=kartylicious_e2e E2E_DB_PASSWORD=kartylicious_e2e_only && \
+  ./mvnw -B clean -Pe2e -Dit.test=CucumberSuite \
+    -Dcucumber.filter.tags=@KARTY-47-empty-metrics verify && \
+  ./mvnw -B -Pe2e \
+    '-Dcucumber.filter.tags=not @KARTY-47-empty-metrics' verify
 )
 ```
 

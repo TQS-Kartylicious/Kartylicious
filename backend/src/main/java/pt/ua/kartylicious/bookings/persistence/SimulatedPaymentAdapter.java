@@ -4,11 +4,14 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
+import pt.ua.kartylicious.bookings.port.PaymentMethodSummary;
 import pt.ua.kartylicious.bookings.persistence.PaymentAuthorizationEntity.Status;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 
@@ -30,19 +33,107 @@ public class SimulatedPaymentAdapter implements PaymentPort {
   }
 
   @Override
+  public PaymentMethodSummary savePaymentMethod(UUID userId, PaymentCardDetails details) {
+    if (userId == null) {
+      throw new IllegalArgumentException("User id is required.");
+    }
+
+    var summary = SimulatedCardValidator.validate(details, clock);
+    var token = UUID.randomUUID();
+    jdbc.update(
+        """
+        insert into payment_methods (
+          user_id, payment_token, brand, last_four, expiration_month, expiration_year)
+        values (?, ?, ?, ?, ?, ?)
+        on conflict (user_id) do update set
+          payment_token = excluded.payment_token,
+          brand = excluded.brand,
+          last_four = excluded.last_four,
+          expiration_month = excluded.expiration_month,
+          expiration_year = excluded.expiration_year
+        """,
+        userId,
+        token,
+        summary.brand(),
+        summary.lastFour(),
+        summary.expirationMonth(),
+        summary.expirationYear());
+    return summary;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<PaymentMethodSummary> findPaymentMethod(UUID userId) {
+    var methods =
+        jdbc.query(
+            """
+            select brand, last_four, expiration_month, expiration_year
+            from payment_methods where user_id = ?
+            """,
+            (resultSet, rowNumber) ->
+                new PaymentMethodSummary(
+                    resultSet.getString("brand"),
+                    resultSet.getString("last_four"),
+                    resultSet.getInt("expiration_month"),
+                    resultSet.getInt("expiration_year")),
+            userId);
+    return methods.stream().findFirst();
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public boolean hasPaymentMethod(UUID userId) {
+    if (userId == null) {
+      return false;
+    }
+    return Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "select exists (select 1 from payment_methods where user_id = ?)",
+            Boolean.class,
+            userId));
+  }
+
+  @Override
   public boolean authorizeSecurityDeposit(UUID userId, UUID operationId) {
     if (userId == null || operationId == null) {
       return false;
     }
-    if (!userId.equals(declineUserId)) {
-      var now = Timestamp.from(clock.instant());
-      jdbc.update(
-          """
-          insert into payment_authorizations (operation_id, user_id, status, created_at, updated_at)
-          values (?, ?, 'AUTHORIZED', ?, ?) on conflict (operation_id) do nothing
-          """,
-          operationId, userId, now, now);
+    if (hasAuthorizedDeposit(userId, operationId)) {
+      return true;
     }
+    if (userId.equals(declineUserId)) {
+      return false;
+    }
+
+    var tokens =
+        jdbc.queryForList(
+            "select payment_token from payment_methods where user_id = ?", UUID.class, userId);
+    if (tokens.isEmpty()) {
+      return false;
+    }
+
+    return authorizeWithCurrentToken(userId, operationId, tokens.getFirst());
+  }
+
+  private boolean authorizeWithCurrentToken(
+      UUID userId, UUID operationId, UUID paymentToken) {
+    var now = Timestamp.from(clock.instant());
+    jdbc.update(
+        """
+        insert into payment_authorizations (operation_id, user_id, status, created_at, updated_at)
+        select ?, ?, 'AUTHORIZED', ?, ?
+        where exists (
+          select 1 from payment_methods
+          where user_id = ? and payment_token = ?
+        )
+        on conflict (operation_id) do nothing
+        """,
+        operationId,
+        userId,
+        now,
+        now,
+        userId,
+        paymentToken);
     return hasAuthorizedDeposit(userId, operationId);
   }
 

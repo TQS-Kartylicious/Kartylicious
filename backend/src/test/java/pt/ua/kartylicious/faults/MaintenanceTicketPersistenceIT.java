@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.time.Instant;
+import java.time.Year;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -28,6 +29,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
+import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -50,6 +53,7 @@ class MaintenanceTicketPersistenceIT {
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private JwtEncoder jwtEncoder;
   @Autowired private UserAccountRepository userAccountRepository;
+  @Autowired private PaymentPort paymentPort;
   private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
   @DynamicPropertySource
@@ -196,6 +200,7 @@ class MaintenanceTicketPersistenceIT {
   void normalTicketDoesNotBlockTheKartFromReservations() throws Exception {
     var operatorId = createUser("normal-ticket-operator", UserRole.OPERATOR);
     var endUserId = createUser("normal-ticket-rider", UserRole.END_USER);
+    configurePaymentMethod(endUserId);
 
     createTicket(operatorId, KART_ID, "Clean the seat", "NORMAL")
         .andExpect(status().isCreated())
@@ -351,6 +356,7 @@ class MaintenanceTicketPersistenceIT {
     var assignee = createUser("closure-battery20-assignee", UserRole.OPERATOR);
     var creator = createUser("closure-battery20-creator", UserRole.OPERATOR);
     var endUserId = createUser("closure-battery20-rider", UserRole.END_USER);
+    configurePaymentMethod(endUserId);
     configureKart(20, true);
     var ticketId = createAssignedTicket(creator, assignee, "Critical brake failure", "CRITICAL");
 
@@ -462,6 +468,11 @@ class MaintenanceTicketPersistenceIT {
         active,
         batteryLevel,
         KART_ID);
+  }
+
+  private void configurePaymentMethod(UUID userId) {
+    paymentPort.savePaymentMethod(
+        userId, new PaymentCardDetails("4111111111111111", 12, Year.now().getValue() + 2, "123"));
   }
 
   private boolean criticalFault() {
