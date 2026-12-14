@@ -29,6 +29,16 @@ Feature: Start an immediate mini-kart ride
       And the "K-102" mini-kart has status "In Use"
       And my trip timer is running
 
+    @KARTY-42 @BR7
+    Scenario: Start my reserved ride without a current payment method
+      Given the "K-102" mini-kart is available at the "Central Square" municipal hub
+      When I reserve the "K-102" mini-kart for an immediate ride
+      And my current payment method is removed from the test fixture
+      And I click "Start Ride" for my reserved mini-kart
+      Then the ride is started for the "K-102" mini-kart
+      And the "K-102" mini-kart has status "In Use"
+      And my trip timer is running
+
   Rule: Low battery karts cannot start a ride
 
     @BR1

@@ -107,6 +107,9 @@ public class RideService {
                         request.hubId(), request.kartId(), now).isEmpty()))) {
       throw new RideKartUnavailableException();
     }
+    if (validReservation == null && !paymentPort.hasPaymentMethod(userId)) {
+      throw new RideDepositAuthorizationException("Add a payment method first.");
+    }
 
     if (!hubRepository.startKart(request.hubId(), request.kartId(), expectedStatus)) {
       throw new RideKartUnavailableException();

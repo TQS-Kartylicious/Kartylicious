@@ -1,18 +1,19 @@
 package pt.ua.kartylicious.bookings.e2e;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.UUID;
-
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.assertions.PlaywrightAssertions;
 import com.microsoft.playwright.options.AriaRole;
-
+import com.microsoft.playwright.options.RequestOptions;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.time.LocalDateTime;
+import java.time.Year;
+import java.time.format.DateTimeFormatter;
+import java.util.Map;
+import java.util.UUID;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
 
@@ -35,6 +36,7 @@ public class BookingSteps {
     page().getByLabel("Password").fill(PASSWORD);
     page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Create account")).click();
     page().waitForURL("**/dashboard");
+    configurePaymentMethod();
     PlaywrightAssertions.assertThat(
             page().getByRole(AriaRole.HEADING, new Page.GetByRoleOptions().setName("Active trips")))
         .isVisible();
@@ -146,5 +148,29 @@ public class BookingSteps {
 
   private Locator kartCard(String kartId) {
     return page().locator(".kart-card").filter(new Locator.FilterOptions().setHasText(kartId));
+  }
+
+  private void configurePaymentMethod() {
+    var token = page().evaluate("sessionStorage.getItem('kartylicious.auth.token')");
+    var response =
+        page()
+            .request()
+            .put(
+                E2eSupport.baseUrl() + "/api/account/payment-method",
+                RequestOptions.create()
+                    .setHeader("Authorization", "Bearer " + token)
+                    .setData(
+                        Map.of(
+                            "cardNumber",
+                            "4242424242424242",
+                            "expirationMonth",
+                            12,
+                            "expirationYear",
+                            Year.now().getValue() + 2,
+                            "cvv",
+                            "123")));
+    if (response.status() != 200) {
+      throw new AssertionError("Could not configure the booking E2E payment method.");
+    }
   }
 }

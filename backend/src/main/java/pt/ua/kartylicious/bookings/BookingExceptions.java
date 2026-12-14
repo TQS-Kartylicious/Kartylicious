@@ -31,7 +31,11 @@ class KartUnavailableException extends BookingException {
 
 class DepositAuthorizationException extends BookingException {
   DepositAuthorizationException() {
-    super("Security deposit authorization failed.");
+    this("Security deposit authorization failed.");
+  }
+
+  DepositAuthorizationException(String message) {
+    super(message);
   }
 }
 

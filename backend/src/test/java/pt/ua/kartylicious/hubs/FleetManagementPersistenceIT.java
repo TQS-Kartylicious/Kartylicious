@@ -24,6 +24,8 @@ import pt.ua.kartylicious.bookings.BookingRequest;
 import pt.ua.kartylicious.bookings.BookingService;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
+import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.registration.UserAccount;
@@ -49,6 +51,7 @@ class FleetManagementPersistenceIT {
   @Autowired private FaultService faults;
   @Autowired private RideService rides;
   @Autowired private UserAccountRepository users;
+  @Autowired private PaymentPort payments;
   @Autowired private JdbcTemplate jdbc;
 
   @DynamicPropertySource
@@ -131,6 +134,7 @@ class FleetManagementPersistenceIT {
     var origin = hub(1);
     var kart = availableKart(origin);
     var rider = rider();
+    configurePaymentMethod(rider);
     var ride = rides.start(new RideRequest(origin.id(), kart.id()), rider);
     ingest(kart.id(), destination.id(), 21, false);
 
@@ -150,6 +154,7 @@ class FleetManagementPersistenceIT {
     var hub = hub(1);
     var kart = availableKart(hub);
     var user = rider();
+    configurePaymentMethod(user);
     var starts = Instant.now().plusSeconds(60);
     var reservation = bookings.book(new BookingRequest(hub.id(), kart.id(), starts,
         starts.plusSeconds(60)), user);
@@ -178,6 +183,7 @@ class FleetManagementPersistenceIT {
     var hub = hub(1);
     var kart = availableKart(hub);
     var rider = rider();
+    configurePaymentMethod(rider);
     assertThat(concurrently(() -> fleet.setKartActive(kart.id(), false),
         () -> rides.start(new RideRequest(hub.id(), kart.id()), rider)))
         .isIn(List.of(OK, "The kart is no longer available."),
@@ -314,6 +320,11 @@ class FleetManagementPersistenceIT {
     var id = UUID.randomUUID();
     users.save(new UserAccount(id, "fleet-" + id, id + "@example.test", "unused", UserRole.END_USER));
     return id;
+  }
+
+  private void configurePaymentMethod(UUID userId) {
+    payments.savePaymentMethod(
+        userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
   }
 
   private void ingest(String kartId, String hubId, int battery, boolean fault) {

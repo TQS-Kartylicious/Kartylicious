@@ -38,6 +38,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.KartyliciousApplication;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
+import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.FleetManagementService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.persistence.MunicipalRulesInitializer;
@@ -61,6 +63,7 @@ class MunicipalRulesPersistenceIT {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private JwtEncoder jwtEncoder;
   @Autowired private UserAccountRepository users;
+  @Autowired private PaymentPort payments;
   @Autowired private BookingRepository bookings;
   @Autowired private MunicipalRulesService rules;
   @Autowired private MunicipalHubService municipalHubs;
@@ -97,6 +100,7 @@ class MunicipalRulesPersistenceIT {
   void appliesAnUpdatedRuleImmediatelyToNewBookingsAndLeavesExistingReservationsUnchanged()
       throws Exception {
     var rider = createUser(UserRole.END_USER);
+    configurePaymentMethod(rider);
     var riderToken = bearer(rider);
     var municipalToken = bearer(createUser(UserRole.MUNICIPAL_WORKER));
 
@@ -302,6 +306,11 @@ class MunicipalRulesPersistenceIT {
             "not-used",
             role));
     return id;
+  }
+
+  private void configurePaymentMethod(UUID userId) {
+    payments.savePaymentMethod(
+        userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
   }
 
   private String bearer(UUID userId) {

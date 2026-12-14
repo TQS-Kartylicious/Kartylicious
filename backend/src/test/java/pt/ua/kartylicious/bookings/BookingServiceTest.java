@@ -95,6 +95,7 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void booksAnAvailableKartAndAddsItToTheUserActiveTrips() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     var request = requestAt(10, 20);
 
     var response = bookingService.book(request, FIRST_USER);
@@ -106,9 +107,24 @@ class BookingServiceTest {
     verify(bookingRepository).save(any(Booking.class));
   }
 
+  @Requirement({"KARTY-42", "BR7"})
+  @Test
+  void rejectsBookingWithoutPaymentMethodBeforeReservingKart() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(false);
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOf(DepositAuthorizationException.class)
+        .hasMessage("Add a payment method first.");
+
+    verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(bookingRepository, never()).save(any(Booking.class));
+  }
+
   @Requirement("KARTY-36")
   @Test
   void acceptsTheMinimumBatteryBoundary() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 20, KartStatus.AVAILABLE, true, false));
 
     bookingService.book(requestAt(10, 20), FIRST_USER);
@@ -132,6 +148,7 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void acceptsTheMaximumDurationBoundary() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     bookingService.book(requestAt(10, 70), FIRST_USER);
 
     verify(bookingRepository).save(any(Booking.class));
@@ -152,6 +169,7 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void preventsDoubleBookingWhenTheKartIsReservedBeforeTheSecondRequest() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     var savedBookings = new ArrayList<Booking>();
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenAnswer(invocation -> savedBookings);
@@ -183,6 +201,7 @@ class BookingServiceTest {
   @Requirement({"KARTY-47", "BR12"})
   @Test
   void marksAnInUseReservationRaceAsExpectedContention() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     when(hubRepository.reserveKart(HUB_ID, KART_ID))
         .thenReturn(KartReservationResult.IN_USE);
 
@@ -195,6 +214,8 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void allowsConsecutiveBookingsWhenTheNextStartsAtThePreviousEnd() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
+    when(paymentPort.hasPaymentMethod(SECOND_USER)).thenReturn(true);
     var savedBookings = new ArrayList<Booking>();
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenAnswer(invocation -> savedBookings);
@@ -282,6 +303,7 @@ class BookingServiceTest {
   @Requirement("KARTY-36")
   @Test
   void propagatesPersistenceFailureToRollBackTheDeposit() {
+    when(paymentPort.hasPaymentMethod(FIRST_USER)).thenReturn(true);
     doThrow(new IllegalStateException("database unavailable"))
         .when(bookingRepository)
         .save(any(Booking.class));

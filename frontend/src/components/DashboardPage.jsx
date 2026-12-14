@@ -76,6 +76,11 @@ function DashboardPage({ username }) {
         <a className="dashboard-link" href="/">
           Back to Kartylicious <span aria-hidden="true">↗</span>
         </a>
+        {isEndUser && (
+          <a className="dashboard-link" href="/account/payment-method">
+            Payment Settings
+          </a>
+        )}
         {user?.role === 'ADMIN' && (
           <a className="dashboard-link" href="/admin/users">
             User management

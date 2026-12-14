@@ -72,6 +72,9 @@ public class BookingService {
         .anyMatch(existing -> overlaps(existing, startsAt, endsAt))) {
       throw new KartUnavailableException(true);
     }
+    if (!paymentPort.hasPaymentMethod(userId)) {
+      throw new DepositAuthorizationException("Add a payment method first.");
+    }
     var reservationResult = hubRepository.reserveKart(request.hubId(), request.kartId());
     if (reservationResult == KartReservationResult.IN_USE) {
       throw new KartUnavailableException(true);
