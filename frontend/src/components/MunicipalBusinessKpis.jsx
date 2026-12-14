@@ -151,8 +151,32 @@ export default function MunicipalBusinessKpis() {
               <p className="municipal-kpis__label" id="kpi-sla-label">
                 Fleet availability SLA
               </p>
-              <p className="municipal-kpis__value">{formatPercent(kpis.availabilityPercent)}</p>
-              <p className="municipal-kpis__target">Target: {kpis.slaTargetPercent}%</p>
+              <div
+                className="municipal-kpis__comparison"
+                role="group"
+                aria-label="Current availability compared with SLA target"
+              >
+                <div
+                  className="municipal-kpis__comparison-item"
+                  role="group"
+                  aria-label="Current availability"
+                >
+                  <p className="municipal-kpis__comparison-label">Current availability</p>
+                  <p className="municipal-kpis__value municipal-kpis__comparison-value">
+                    {formatPercent(kpis.availabilityPercent)}
+                  </p>
+                </div>
+                <div
+                  className="municipal-kpis__comparison-item"
+                  role="group"
+                  aria-label="SLA target"
+                >
+                  <p className="municipal-kpis__comparison-label">SLA target</p>
+                  <p className="municipal-kpis__value municipal-kpis__comparison-value">
+                    {formatPercent(kpis.slaTargetPercent)}
+                  </p>
+                </div>
+              </div>
               <p className={`municipal-kpis__sla ${slaClass}`}>{slaStatus}</p>
               <p className="municipal-kpis__note">
                 Current fleet availability snapshot, not historical availability. Only mini-karts

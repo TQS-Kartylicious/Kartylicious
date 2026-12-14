@@ -11,12 +11,15 @@ import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.assertj.core.api.Assertions;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 public class BusinessKpiSteps {
@@ -24,6 +27,8 @@ public class BusinessKpiSteps {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String suffix = UUID.randomUUID().toString();
+  private String selectedStartDate;
+  private String selectedEndDate;
 
   @Given("the municipal KPI service reports business data for the selected period")
   public void reportsBusinessData() {
@@ -33,6 +38,11 @@ public class BusinessKpiSteps {
   @Given("the municipal KPI service reports availability equal to the SLA target")
   public void reportsAvailabilityAtTheTarget() {
     stubKpis(200, kpiResponse(50.0, 2.0, 1.0, 95.0, 95, true, 20, 19));
+  }
+
+  @Given("the municipal KPI service reports availability above the SLA target")
+  public void reportsAvailabilityAboveTheTarget() {
+    stubKpis(200, kpiResponse(50.0, 2.0, 1.0, 100.0, 95, true, 20, 20));
   }
 
   @Given("the municipal KPI service reports unavailable fleet availability")
@@ -55,6 +65,8 @@ public class BusinessKpiSteps {
 
   @When("I select the KPI period from {string} to {string}")
   public void selectsPeriod(String startDate, String endDate) {
+    selectedStartDate = startDate;
+    selectedEndDate = endDate;
     page().getByLabel("Start date").fill(startDate);
     page().getByLabel("End date").fill(endDate);
   }
@@ -81,8 +93,47 @@ public class BusinessKpiSteps {
 
   @Then("the KPI dashboard shows current availability {string} against the {string} target")
   public void showsAvailabilityAgainstTarget(String availability, String target) {
-    assertThat(card("Fleet availability SLA")).containsText(availability);
-    assertThat(card("Fleet availability SLA")).containsText("Target: " + target);
+    assertThat(comparisonItem("Current availability")).containsText(availability);
+    assertThat(comparisonItem("SLA target")).containsText(target);
+  }
+
+  @Then("the KPI comparison is displayed side by side")
+  public void comparisonIsDisplayedSideBySide() {
+    var currentBounds = comparisonItem("Current availability").boundingBox();
+    var targetBounds = comparisonItem("SLA target").boundingBox();
+    if (currentBounds == null || targetBounds == null) {
+      throw new AssertionError("The SLA comparison values must be visible.");
+    }
+    Assertions.assertThat(targetBounds.x).isGreaterThan(currentBounds.x);
+    Assertions.assertThat(Math.abs(targetBounds.y - currentBounds.y)).isLessThan(1.0);
+  }
+
+  @When("I reduce the viewport to a narrow width")
+  public void reduceViewportToNarrowWidth() {
+    page().setViewportSize(320, 900);
+  }
+
+  @Then("the KPI comparison remains visible without overflow")
+  public void comparisonRemainsVisibleWithoutOverflow() {
+    var current = comparisonItem("Current availability");
+    var target = comparisonItem("SLA target");
+    assertThat(current).isVisible();
+    assertThat(target).isVisible();
+
+    var comparisonBounds = comparison().boundingBox();
+    var cardBounds = card("Fleet availability SLA").boundingBox();
+    if (comparisonBounds == null || cardBounds == null) {
+      throw new AssertionError("The SLA comparison must remain inside its card.");
+    }
+    Assertions.assertThat(comparisonBounds.x).isGreaterThanOrEqualTo(cardBounds.x);
+    Assertions.assertThat(comparisonBounds.x + comparisonBounds.width)
+        .isLessThanOrEqualTo(cardBounds.x + cardBounds.width + 1);
+    Assertions.assertThat(
+            comparison()
+                .evaluate(
+                    "(element) => [...element.querySelectorAll('[role=group]')].some("
+                        + "(item) => item.scrollWidth > item.clientWidth)"))
+        .isEqualTo(false);
   }
 
   @Then("the KPI dashboard reports that the SLA is breached")
@@ -110,6 +161,48 @@ public class BusinessKpiSteps {
                     "current non-retired fleet size",
                     new Page.GetByTextOptions().setExact(false)))
         .isVisible();
+  }
+
+  @Then("the KPI dashboard explains that availability is a current snapshot, not historical")
+  public void explainsCurrentAvailabilitySnapshot() {
+    assertThat(
+            page()
+                .getByText(
+                    "Current fleet availability snapshot, not historical availability.",
+                    new Page.GetByTextOptions().setExact(false)))
+        .isVisible();
+  }
+
+  @Then("the SLA card matches the current snapshot returned by the API")
+  public void matchesCurrentSnapshotFromApi() throws Exception {
+    Assertions.assertThat(selectedStartDate).isNotNull();
+    Assertions.assertThat(selectedEndDate).isNotNull();
+    var response =
+        page()
+            .request()
+            .get(
+                E2eSupport.baseUrl()
+                    + "/api/municipal/business-kpis?startDate="
+                    + selectedStartDate
+                    + "&endDate="
+                    + selectedEndDate,
+                RequestOptions.create().setHeader("Authorization", "Bearer " + authToken()));
+    Assertions.assertThat(response.status()).isEqualTo(200);
+
+    var body = JSON.readTree(response.text());
+    Assertions.assertThat(body.path("hasData").asBoolean()).isFalse();
+    Assertions.assertThat(body.path("message").asText())
+        .isEqualTo("No data available for this period.");
+    Assertions.assertThat(body.path("availabilityPercent").isNull()).isFalse();
+
+    var slaCard = card("Fleet availability SLA");
+    assertThat(slaCard).containsText(formatPercent(body.path("availabilityPercent")));
+    assertThat(slaCard).containsText("SLA target");
+    assertThat(slaCard).containsText(formatPercent(body.path("slaTargetPercent")));
+    assertThat(slaCard)
+        .containsText(body.path("slaMet").asBoolean() ? "SLA met" : "SLA breached");
+    assertThat(slaCard)
+        .containsText("Current fleet availability snapshot, not historical availability.");
   }
 
   @Then("the KPI dashboard shows {string}")
@@ -153,14 +246,13 @@ public class BusinessKpiSteps {
 
   @Then("the business KPI endpoint denies the end user with status {int}")
   public void kpiEndpointDeniesEndUser(int status) {
-    var token = (String) page().evaluate("() => sessionStorage.getItem('kartylicious.auth.token')");
     var response =
         page()
             .request()
             .get(
                 E2eSupport.baseUrl()
                     + "/api/municipal/business-kpis?startDate=2026-11-01&endDate=2026-11-03",
-                RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+                RequestOptions.create().setHeader("Authorization", "Bearer " + authToken()));
     Assertions.assertThat(response.status()).isEqualTo(status);
   }
 
@@ -210,6 +302,32 @@ public class BusinessKpiSteps {
 
   private Locator card(String label) {
     return page().getByRole(AriaRole.GROUP, new Page.GetByRoleOptions().setName(label));
+  }
+
+  private Locator comparison() {
+    return card("Fleet availability SLA")
+        .getByRole(
+            AriaRole.GROUP,
+            new Locator.GetByRoleOptions()
+                .setName("Current availability compared with SLA target"));
+  }
+
+  private Locator comparisonItem(String label) {
+    return comparison()
+        .getByRole(AriaRole.GROUP, new Locator.GetByRoleOptions().setName(label));
+  }
+
+  private String authToken() {
+    return (String) page().evaluate("() => sessionStorage.getItem('kartylicious.auth.token')");
+  }
+
+  private String formatPercent(JsonNode value) {
+    Assertions.assertThat(value.isNull()).isFalse();
+    return BigDecimal.valueOf(value.asDouble())
+            .setScale(2, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+        + "%";
   }
 
   private Page page() {

@@ -205,7 +205,7 @@ class MunicipalBusinessKpiServiceTest {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void reportsNoDataOnlyWhenNeitherRidesNorTicketsExist() {
     var start = LocalDate.parse("2026-12-01");
     var from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -269,7 +269,7 @@ class MunicipalBusinessKpiServiceTest {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void countsOnlyAvailableKartsAndComparesTheUnroundedRatioWithTheTarget() {
     var start = LocalDate.parse("2026-12-01");
     var from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -299,7 +299,7 @@ class MunicipalBusinessKpiServiceTest {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void doesNotLetAnAvailabilityBelowTheTargetRoundUpToMeetTheSla() {
     var start = LocalDate.parse("2026-12-01");
     var from = start.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -326,7 +326,7 @@ class MunicipalBusinessKpiServiceTest {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void reportsAnUnknownAvailabilityWhenTheFleetIsEmpty() {
     var start = LocalDate.parse("2026-12-01");
     var from = start.atStartOfDay(ZoneOffset.UTC).toInstant();

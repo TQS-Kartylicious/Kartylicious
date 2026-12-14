@@ -44,7 +44,7 @@ class MunicipalBusinessKpiControllerTest {
   @MockitoBean private UserAccountRepository users;
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void municipalWorkerReadsBusinessKpisForAPeriod() throws Exception {
     when(kpis.businessKpis(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-03")))
         .thenReturn(
@@ -134,7 +134,7 @@ class MunicipalBusinessKpiControllerTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"END_USER", "OPERATOR", "ADMIN"})
-  @Requirement({"KARTY-45", "BR12"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR12"})
   void deniesBusinessKpisToEveryOtherRole(String role) throws Exception {
     mockMvc
         .perform(
@@ -148,7 +148,7 @@ class MunicipalBusinessKpiControllerTest {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR12"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR12"})
   void requiresAuthenticationForBusinessKpis() throws Exception {
     mockMvc
         .perform(get(KPIS).param("startDate", "2026-11-01").param("endDate", "2026-11-03"))

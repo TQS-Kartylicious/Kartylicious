@@ -74,7 +74,7 @@ class MunicipalBusinessKpiPersistenceIT {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void returnsPeriodKpisFromPersistedRidesAndTickets() throws Exception {
     insertRide(
         Instant.parse("2026-11-01T20:00:00Z"),
@@ -108,7 +108,7 @@ class MunicipalBusinessKpiPersistenceIT {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void returnsTheExactEmptyStateMessageWhenNoTripsOrTicketsExist() throws Exception {
     mockMvc
         .perform(
@@ -188,7 +188,7 @@ class MunicipalBusinessKpiPersistenceIT {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR15"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR15"})
   void countsOnlyKartsWithAvailableStatusForSlaAvailability() throws Exception {
     jdbc.update("update karts set status = 'RESERVED' where id = 'K-101'");
 
@@ -271,7 +271,7 @@ class MunicipalBusinessKpiPersistenceIT {
   }
 
   @Test
-  @Requirement({"KARTY-45", "BR12"})
+  @Requirement({"KARTY-45", "KARTY-46", "BR12"})
   void onlyMunicipalWorkersMayReadBusinessKpis() throws Exception {
     mockMvc
         .perform(

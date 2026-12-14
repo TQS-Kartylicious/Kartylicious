@@ -4,7 +4,7 @@ Feature: Protect access to business KPIs
 
   Rule: Only Municipal Workers can access business KPIs
 
-    @BR12
+    @KARTY-46 @BR12
     Scenario: End User cannot open the KPI dashboard or call the KPI endpoint
       Given I am signed in as an end user without municipal access
       Then the business KPI dashboard is not available
