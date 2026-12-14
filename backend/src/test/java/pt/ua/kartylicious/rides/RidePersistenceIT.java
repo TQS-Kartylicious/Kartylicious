@@ -132,7 +132,7 @@ class RidePersistenceIT {
   }
 
   @Test
-  @Requirement("KARTY-38")
+  @Requirement({"KARTY-38", "KARTY-41"})
   void activeRideReadReturnsOnlyTheRidersPersistedActiveRide() throws Exception {
     fetchFaultData("/api/rides/active", USER_ID, "END_USER").andExpect(status().isNoContent());
     startRide("K-101", USER_ID).andExpect(status().isOk());
@@ -142,6 +142,7 @@ class RidePersistenceIT {
         .andExpect(jsonPath("$.id").value(rideId.toString()))
         .andExpect(jsonPath("$.hubId").value(HUB_ID))
         .andExpect(jsonPath("$.kartId").value("K-101"))
+        .andExpect(jsonPath("$.estimatedCharge").isNumber())
         .andExpect(jsonPath("$.startedAt").isNotEmpty())
         .andExpect(jsonPath("$.status").value("ACTIVE"));
     fetchFaultData("/api/rides/active", createFaultTestUser(UserRole.END_USER), "END_USER")
@@ -517,6 +518,48 @@ class RidePersistenceIT {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.finalCharge").value(7.00))
         .andExpect(jsonPath("$.fare").doesNotExist());
+  }
+
+  @Requirement("KARTY-41")
+  @Test
+  void historyReturnsOnlyOwnedCompletedTripsNewestFirst() throws Exception {
+    mockMvc.perform(get("/api/rides").header("Authorization", "Bearer " + token(USER_ID, "END_USER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
+    var otherRider = createFaultTestUser(UserRole.END_USER);
+    var olderRide = UUID.randomUUID();
+    var newestRide = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        insert into rides (id, user_id, hub_id, kart_id, started_at, ended_at, end_hub_id,
+                           final_charge, base_fare, duration_charge, overtime_fee, status)
+        values (?, ?, 'central-square', 'K-101', now() - interval '30 minutes',
+                now() - interval '20 minutes', 'central-square', 7.00, null, null, null, 'COMPLETED'),
+               (?, ?, 'central-square', 'K-102', now() - interval '15 minutes',
+                now() - interval '5 minutes', 'riverside-park', 10.00, 2.00, 5.00, 3.00, 'COMPLETED'),
+               (?, ?, 'central-square', 'K-103', now() - interval '10 minutes',
+                now(), 'central-square', 7.00, null, null, null, 'COMPLETED')
+        """,
+        olderRide, USER_ID, newestRide, USER_ID, UUID.randomUUID(), otherRider);
+    startRide("K-101", USER_ID).andExpect(status().isOk());
+
+    mockMvc.perform(get("/api/rides").header("Authorization", "Bearer " + token(USER_ID, "END_USER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0].id").value(newestRide.toString()))
+        .andExpect(jsonPath("$[0].startedAt").isNotEmpty())
+        .andExpect(jsonPath("$[0].endedAt").isNotEmpty())
+        .andExpect(jsonPath("$[0].hubId").value("central-square"))
+        .andExpect(jsonPath("$[0].endHubId").value("riverside-park"))
+        .andExpect(jsonPath("$[0].finalCharge").value(10.00))
+        .andExpect(jsonPath("$[0].fare.overtimeFee").value(3.00))
+        .andExpect(jsonPath("$[1].id").value(olderRide.toString()))
+        .andExpect(jsonPath("$[1].finalCharge").value(7.00))
+        .andExpect(jsonPath("$[1].fare").doesNotExist());
+    mockMvc.perform(get("/api/rides")).andExpect(status().isUnauthorized());
+    var operator = createFaultTestUser(UserRole.OPERATOR);
+    mockMvc.perform(get("/api/rides").header("Authorization", "Bearer " + token(operator, "OPERATOR")))
+        .andExpect(status().isForbidden());
   }
 
   @Requirement("KARTY-38")

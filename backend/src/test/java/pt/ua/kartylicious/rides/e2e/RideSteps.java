@@ -251,6 +251,43 @@ public class RideSteps {
     assertThat(receipt.getByText("Final charge: €" + total.toPlainString())).isVisible();
   }
 
+  @Then("my active trips show the pickup hub {string} and a projected cost of {string}")
+  public void activeTripsShowProjection(String hub, String cost) {
+    var trips = page().getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"));
+    assertThat(trips.getByText("Pickup hub " + hub)).isVisible();
+    assertThat(trips.getByText("Projected reservation cost " + cost)).isVisible();
+  }
+
+  @Then("the active ride shows the pickup hub {string} and a current cost estimate")
+  public void activeRideShowsEstimate(String hub) {
+    var activeRide = page().getByRole(AriaRole.STATUS);
+    assertThat(activeRide.getByText("Pickup hub " + hub)).isVisible();
+    page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Refresh estimate")).click();
+    assertThat(activeRide.getByText(Pattern.compile("Estimated current cost €\\d+\\.\\d{2}")))
+        .isVisible();
+  }
+
+  @Then("my trip history is empty")
+  public void historyIsEmpty() {
+    assertThat(history().getByText("No trips yet.")).isVisible();
+  }
+
+  @Then("my trip history shows the receipt for {string} from {string} to {string}")
+  public void historyShowsReceipt(String kart, String pickup, String destination) {
+    var trip = history().getByRole(AriaRole.LISTITEM)
+        .filter(new Locator.FilterOptions().setHasText(kart));
+    assertThat(trip.getByText(pickup + " → " + destination)).isVisible();
+    assertThat(trip.locator("time")).isVisible();
+    assertThat(trip.getByText(Pattern.compile("\\d+ sec"))).isVisible();
+    assertThat(trip.getByText(Pattern.compile("Total paid €\\d+\\.\\d{2}"))).isVisible();
+    trip.getByText("Fare breakdown", new Locator.GetByTextOptions().setExact(true)).click();
+    assertThat(trip.getByText("Overtime fee")).isVisible();
+  }
+
+  private Locator history() {
+    return page().getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Trip history"));
+  }
+
   @Then("my active ride remains in progress")
   public void activeRideRemainsInProgress() {
     assertThat(page().getByRole(AriaRole.TIME)).isVisible();

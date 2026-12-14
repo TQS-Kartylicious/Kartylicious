@@ -43,8 +43,8 @@ public class DatabaseResetHooks {
     }
   }
 
-  @Before(value = "@KARTY-43", order = 0)
-  public void resetFareScenarioFleetState() throws Exception {
+  @Before(value = "@KARTY-43 or @KARTY-41", order = 0)
+  public void resetReceiptScenarioFleetState() throws Exception {
     resetFleetState();
   }
 }
