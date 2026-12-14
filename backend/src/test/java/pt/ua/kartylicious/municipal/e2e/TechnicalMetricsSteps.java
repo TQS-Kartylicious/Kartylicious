@@ -1,0 +1,310 @@
+package pt.ua.kartylicious.municipal.e2e;
+
+import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.AriaRole;
+import com.microsoft.playwright.options.RequestOptions;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.eclipse.paho.client.mqttv3.MqttClient;
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import pt.ua.kartylicious.e2e.support.E2eSupport;
+import pt.ua.kartylicious.e2e.support.PlaywrightContext;
+
+public class TechnicalMetricsSteps {
+  private static final String TEST_METRICS_KEY = "kartylicious.test.technicalMetrics";
+  private static final String METRICS_ENDPOINT = "/api/municipal/technical-metrics";
+  private static final String MOCK_FETCH_SCRIPT =
+      """
+      const config = JSON.parse(sessionStorage.getItem('kartylicious.test.technicalMetrics') || '{}');
+      if (config.enabled) {
+        const metrics = { ...config, requests: 0, active: 0, maxActive: 0 };
+        window.__technicalMetricsMock = metrics;
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (input, init = {}) => {
+          const url = typeof input === 'string' ? input : input.url;
+          if (!url.includes('/api/municipal/technical-metrics')) {
+            return originalFetch(input, init);
+          }
+          metrics.requests += 1;
+          metrics.active += 1;
+          metrics.maxActive = Math.max(metrics.maxActive, metrics.active);
+          try {
+            await new Promise((resolve, reject) => {
+              const signal = init.signal;
+              const timeoutId = window.setTimeout(() => {
+                signal?.removeEventListener('abort', abort);
+                resolve();
+              }, metrics.delayMs);
+              const abort = () => {
+                window.clearTimeout(timeoutId);
+                reject(new DOMException('Aborted', 'AbortError'));
+              };
+              if (signal?.aborted) {
+                abort();
+              } else {
+                signal?.addEventListener('abort', abort, { once: true });
+              }
+            });
+            return new Response(JSON.stringify(metrics.body), {
+              status: metrics.status,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          } finally {
+            metrics.active -= 1;
+          }
+        };
+      }
+      """;
+  private final AtomicInteger technicalMetricsRequests = new AtomicInteger();
+  private int requestsBeforeTelemetry;
+
+  @Given("I am observing requests to the technical metrics endpoint")
+  public void observeTechnicalMetricsRequests() {
+    page()
+        .onRequest(
+            request -> {
+              if (request.url().contains(METRICS_ENDPOINT)) {
+                technicalMetricsRequests.incrementAndGet();
+              }
+            });
+  }
+
+  @Given("the technical metrics endpoint delays its response for {int} milliseconds")
+  public void delaysResponse(int delayMillis) {
+    configureMetricsMock(snapshot(100.0, 80.0, 90.0, 0.0, 2.0, false, null), 200, delayMillis);
+  }
+
+  @When("telemetry becomes delayed while the dashboard is open")
+  public void telemetryBecomesDelayed() throws Exception {
+    requestsBeforeTelemetry = technicalMetricsRequests.get();
+    var publisher =
+        new MqttClient(
+            E2eSupport.mqttUrl(),
+            "karty-47-" + UUID.randomUUID(),
+            new MemoryPersistence());
+    publisher.connect();
+    try {
+      var recordedAt = Instant.now().minusSeconds(6).truncatedTo(ChronoUnit.MICROS);
+      var payload =
+          """
+          {"batteryLevel":84,"hubId":null,"locked":true,"criticalFault":false,"recordedAt":"%s"}
+          """
+              .formatted(recordedAt);
+      publisher.publish(
+          "kartylicious/karts/K-101/telemetry",
+          payload.getBytes(StandardCharsets.UTF_8),
+          1,
+          true);
+    } finally {
+      publisher.disconnect();
+      publisher.close();
+    }
+  }
+
+  @Then("the technical metrics show {string} as {string}")
+  public void showsMetric(String label, String value) {
+    assertThat(metric(label)).containsText(value);
+  }
+
+  @Then("the technical metrics show {string} as a measured value in milliseconds")
+  public void showsMeasuredLatency(String label) {
+    assertThat(metric(label).innerText()).containsPattern("\\b\\d+(?:\\.\\d+)? ms\\b");
+  }
+
+  @Then("the technical metrics dashboard shows {string}")
+  public void showsExactFreshnessMessage(String message) {
+    assertThat(page().getByText(message, new Page.GetByTextOptions().setExact(true))).isVisible();
+  }
+
+  @Then("the mounted technical metrics dashboard updates to show delayed status without reload")
+  public void mountedDashboardUpdatesWithoutReload() {
+    page().waitForTimeout(6000);
+    assertThat(technicalMetricsRequests.get()).isGreaterThan(requestsBeforeTelemetry);
+    assertThat(page().getByText("Delayed", new Page.GetByTextOptions().setExact(true))).isVisible();
+    assertThat(page()).hasURL(E2eSupport.baseUrl() + "/dashboard");
+  }
+
+  @Then("the slow technical metrics poll does not overlap")
+  public void slowPollDoesNotOverlap() {
+    page().waitForTimeout(5500);
+    var counts =
+        page()
+            .evaluate(
+                "() => ({ requests: window.__technicalMetricsMock.requests, "
+                    + "active: window.__technicalMetricsMock.active, "
+                    + "maxActive: window.__technicalMetricsMock.maxActive })");
+    assertThat(counts).isInstanceOf(Map.class);
+    @SuppressWarnings("unchecked")
+    var requestCounts = (Map<String, Number>) counts;
+    assertThat(requestCounts.get("requests").intValue()).isEqualTo(1);
+    assertThat(requestCounts.get("active").intValue()).isEqualTo(1);
+    assertThat(requestCounts.get("maxActive").intValue()).isEqualTo(1);
+  }
+
+  @When("the next technical metrics refresh fails")
+  public void nextRefreshFails() throws Exception {
+    page().waitForFunction(
+        "() => window.__technicalMetricsMock.active === 0",
+        null,
+        new Page.WaitForFunctionOptions().setTimeout(8000));
+    page().evaluate(
+        "() => { window.__technicalMetricsMock.status = 503; "
+            + "window.__technicalMetricsMock.delayMs = 0; "
+            + "window.__technicalMetricsMock.body = { message: 'Simulated metrics failure.' }; }");
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.requests >= 2 "
+                + "&& document.body.innerText.includes('Simulated metrics failure.')",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(6000));
+  }
+
+  @Then("the last successful technical metrics snapshot remains visible")
+  public void lastSnapshotRemainsVisible() {
+    assertThat(metric("Booking API latency (p95)")).containsText("100 ms");
+    assertThat(page().getByText("Simulated metrics failure.", new Page.GetByTextOptions().setExact(true)))
+        .isVisible();
+  }
+
+  @When("the technical metrics refresh succeeds again")
+  public void refreshSucceedsAgain() throws Exception {
+    page().evaluate(
+        "(body) => { window.__technicalMetricsMock.status = 200; "
+            + "window.__technicalMetricsMock.body = body; }",
+        snapshot(200.0, 90.0, 100.0, 0.0, 1.0, false, null));
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.requests >= 3 "
+                + "&& document.body.innerText.includes('200 ms')",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(6000));
+  }
+
+  @Then("the background error is cleared and the new snapshot is visible")
+  public void backgroundErrorIsCleared() {
+    assertThat(page().getByRole(AriaRole.ALERT)).hasCount(0);
+    assertThat(metric("Booking API latency (p95)")).containsText("200 ms");
+  }
+
+  @When("I log out of the technical metrics dashboard")
+  public void logOut() {
+    page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Logout")).click();
+    page().waitForURL("**/login");
+  }
+
+  @When("I log out while the technical metrics request is active")
+  public void logOutWithActiveRequest() {
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.active === 1",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(3000));
+    logOut();
+  }
+
+  @Then("technical metrics polling stops after unmount")
+  public void pollingStopsAfterUnmount() {
+    var before = requestCount();
+    page().waitForTimeout(5500);
+    assertThat(requestCount()).isEqualTo(before);
+  }
+
+  @Then("the active technical metrics request is cancelled and polling stops")
+  public void activeRequestIsCancelledAndPollingStops() {
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.active === 0",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(2000));
+    var before = requestCount();
+    page().waitForTimeout(5500);
+    assertThat(requestCount()).isEqualTo(before);
+  }
+
+  @Then("the technical metrics dashboard is not available")
+  public void dashboardIsNotAvailable() {
+    assertThat(
+            page()
+                .getByRole(
+                    AriaRole.HEADING, new Page.GetByRoleOptions().setName("Technical Metrics")))
+        .hasCount(0);
+  }
+
+  @Then("the technical metrics endpoint denies the end user with status {int}")
+  public void endpointDeniesEndUser(int expectedStatus) {
+    var token =
+        (String)
+            page()
+                .evaluate(
+                    "() => sessionStorage.getItem('kartylicious.auth.token')");
+    var response =
+        page()
+            .request()
+            .get(
+                E2eSupport.baseUrl() + METRICS_ENDPOINT,
+                RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+    assertThat(response.status()).isEqualTo(expectedStatus);
+  }
+
+  private void configureMetricsMock(Map<String, Object> body, int status, int delayMillis) {
+    page().navigate(E2eSupport.baseUrl() + "/login");
+    page().evaluate("() => sessionStorage.removeItem('" + TEST_METRICS_KEY + "')");
+    page()
+        .evaluate(
+            "(config) => sessionStorage.setItem('"
+                + TEST_METRICS_KEY
+                + "', JSON.stringify(config))",
+            Map.of(
+                "enabled", true,
+                "body", body,
+                "status", status,
+                "delayMs", delayMillis));
+    page().addInitScript(MOCK_FETCH_SCRIPT);
+  }
+
+  private Map<String, Object> snapshot(
+      Double bookingLatency,
+      Double hubListLatency,
+      Double hubDetailLatency,
+      Double errorRate,
+      Double processingLag,
+      boolean delayed,
+      String freshnessMessage) {
+    var body = new LinkedHashMap<String, Object>();
+    body.put("bookingApiLatencyP95Millis", bookingLatency);
+    body.put("hubListApiLatencyP95Millis", hubListLatency);
+    body.put("hubDetailApiLatencyP95Millis", hubDetailLatency);
+    body.put("apiErrorRatePercent", errorRate);
+    body.put("telemetryProcessingLagSeconds", processingLag);
+    body.put("telemetryDelayed", delayed);
+    body.put("telemetryFreshnessMessage", freshnessMessage);
+    return body;
+  }
+
+  private Locator metric(String label) {
+    return page().getByRole(AriaRole.GROUP, new Page.GetByRoleOptions().setName(label));
+  }
+
+  private int requestCount() {
+    return ((Number)
+            page()
+                .evaluate("() => window.__technicalMetricsMock.requests"))
+        .intValue();
+  }
+
+  private Page page() {
+    return PlaywrightContext.page();
+  }
+}

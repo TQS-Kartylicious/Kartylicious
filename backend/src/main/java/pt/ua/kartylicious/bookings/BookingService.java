@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
@@ -69,9 +70,13 @@ public class BookingService {
     }
     if (Stream.concat(activeBookings.stream(), elsewhere.stream())
         .anyMatch(existing -> overlaps(existing, startsAt, endsAt))) {
-      throw new KartUnavailableException();
+      throw new KartUnavailableException(true);
     }
-    if (!hubRepository.reserveKart(request.hubId(), request.kartId())) {
+    var reservationResult = hubRepository.reserveKart(request.hubId(), request.kartId());
+    if (reservationResult == KartReservationResult.IN_USE) {
+      throw new KartUnavailableException(true);
+    }
+    if (reservationResult != KartReservationResult.RESERVED) {
       throw new KartUnavailableException();
     }
 

@@ -1,7 +1,8 @@
 import { apiFetch } from './apiClient.js'
 
-async function request(path, token, method = 'GET', data) {
+async function request(path, token, method = 'GET', data, signal) {
   const options = { method }
+  if (signal) options.signal = signal
   if (data !== undefined) {
     options.headers = { 'Content-Type': 'application/json' }
     options.body = JSON.stringify(data)
@@ -26,3 +27,6 @@ export function getBusinessKpis(startDate, endDate, token) {
   const query = new URLSearchParams({ startDate, endDate })
   return request(`/business-kpis?${query.toString()}`, token)
 }
+
+export const getTechnicalMetrics = (token, signal) =>
+  request('/technical-metrics', token, 'GET', undefined, signal)

@@ -26,6 +26,7 @@ import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
@@ -75,7 +76,9 @@ class BookingServiceTest {
         .when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of());
     lenient().when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
-    lenient().when(hubRepository.reserveKart(HUB_ID, KART_ID)).thenReturn(true);
+    lenient()
+        .when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.RESERVED);
     lenient()
         .when(userAccountRepository.lockById(any()))
         .thenAnswer(
@@ -159,17 +162,34 @@ class BookingServiceTest {
               savedBookings.add(booking);
               return booking;
             });
-    when(hubRepository.reserveKart(HUB_ID, KART_ID)).thenReturn(true, false);
+    when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.RESERVED, KartReservationResult.IN_USE);
 
     bookingService.book(requestAt(10, 20), FIRST_USER);
 
     assertThatThrownBy(() -> bookingService.book(requestAt(15, 25), SECOND_USER))
-        .isInstanceOf(KartUnavailableException.class)
-        .hasMessage("The kart is no longer available.");
+        .isInstanceOfSatisfying(
+            KartUnavailableException.class,
+            exception -> {
+              assertThat(exception).hasMessage("The kart is no longer available.");
+              assertThat(exception.expectedContention()).isTrue();
+            });
 
     assertThat(savedBookings).hasSize(1);
     assertThat(savedBookings.getFirst().userId()).isEqualTo(FIRST_USER);
     verify(bookingRepository).save(any(Booking.class));
+  }
+
+  @Requirement({"KARTY-47", "BR12"})
+  @Test
+  void marksAnInUseReservationRaceAsExpectedContention() {
+    when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.IN_USE);
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOfSatisfying(
+            KartUnavailableException.class,
+            exception -> assertThat(exception.expectedContention()).isTrue());
   }
 
   @Requirement("KARTY-36")

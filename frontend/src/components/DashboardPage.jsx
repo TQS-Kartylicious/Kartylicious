@@ -4,6 +4,7 @@ import HubDirectoryPage from './HubDirectoryPage.jsx'
 import OperatorFleetManagement from './OperatorFleetManagement.jsx'
 import OperatorMaintenance from './OperatorMaintenance.jsx'
 import MunicipalBusinessKpis from './MunicipalBusinessKpis.jsx'
+import MunicipalTechnicalMetrics from './MunicipalTechnicalMetrics.jsx'
 import MunicipalRulesPage from './MunicipalRulesPage.jsx'
 
 function DashboardPage({ username }) {
@@ -61,6 +62,7 @@ function DashboardPage({ username }) {
             ) : user?.role === 'MUNICIPAL_WORKER' ? (
               <>
                 <MunicipalBusinessKpis />
+                <MunicipalTechnicalMetrics />
                 <MunicipalRulesPage />
               </>
             ) : (

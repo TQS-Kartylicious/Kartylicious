@@ -4,8 +4,10 @@ import java.util.List;
 import java.util.Optional;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.hubs.TelemetryRecordResult;
 
 public interface HubRepository {
   List<Hub> findAll();
@@ -41,7 +43,7 @@ public interface HubRepository {
   /** The caller holds the kart lock. Retires the kart and clears its physical hub assignment. */
   void retireKart(String kartId, String reason);
 
-  boolean reserveKart(String hubId, String kartId);
+  KartReservationResult reserveKart(String hubId, String kartId);
 
   boolean reconcileReservedKart(String kartId, boolean hasReservation);
 
@@ -49,8 +51,8 @@ public interface HubRepository {
 
   boolean completeMaintenance(String kartId);
 
-  /** The caller holds the kart lock. Returns true when this observation opens a critical fault. */
-  boolean recordTelemetry(TelemetryObservation observation, boolean hasReservation);
+  /** The caller holds the kart lock. */
+  TelemetryRecordResult recordTelemetry(TelemetryObservation observation, boolean hasReservation);
 
   boolean startKart(String hubId, String kartId, KartStatus expectedStatus);
 

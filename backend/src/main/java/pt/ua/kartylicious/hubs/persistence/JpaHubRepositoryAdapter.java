@@ -7,8 +7,10 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.hubs.TelemetryRecordResult;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 
 @Repository
@@ -101,21 +103,24 @@ public class JpaHubRepositoryAdapter implements HubRepository {
 
   @Override
   @Transactional
-  public boolean reserveKart(String hubId, String kartId) {
+  public KartReservationResult reserveKart(String hubId, String kartId) {
     return repository.lockKart(hubId, kartId)
-        .filter(
-            kart ->
-                (kart.getStatus() == KartStatus.AVAILABLE
-                        || kart.getStatus() == KartStatus.RESERVED)
-                    && kart.isActive()
-                    && !kart.hasCriticalFault()
-                    && kart.getBatteryLevel() >= 20)
         .map(
             kart -> {
+              if (!kart.isActive() || kart.hasCriticalFault() || kart.getBatteryLevel() < 20) {
+                return KartReservationResult.UNAVAILABLE;
+              }
+              if (kart.getStatus() == KartStatus.IN_USE) {
+                return KartReservationResult.IN_USE;
+              }
+              if (kart.getStatus() != KartStatus.AVAILABLE
+                  && kart.getStatus() != KartStatus.RESERVED) {
+                return KartReservationResult.UNAVAILABLE;
+              }
               kart.setStatus(KartStatus.RESERVED);
-              return true;
+              return KartReservationResult.RESERVED;
             })
-        .orElse(false);
+        .orElse(KartReservationResult.UNAVAILABLE);
   }
 
   @Override
@@ -148,10 +153,11 @@ public class JpaHubRepositoryAdapter implements HubRepository {
   }
 
   @Override
-  public boolean recordTelemetry(TelemetryObservation observation, boolean hasReservation) {
+  public TelemetryRecordResult recordTelemetry(
+      TelemetryObservation observation, boolean hasReservation) {
     return repository.findKartById(observation.kartId())
         .map(kart -> kart.applyTelemetry(observation, hasReservation))
-        .orElse(false);
+        .orElseGet(TelemetryRecordResult::notApplied);
   }
 
   @Override
