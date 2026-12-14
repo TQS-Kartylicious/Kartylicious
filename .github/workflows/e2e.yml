@@ -63,8 +63,9 @@ jobs:
 
       - name: Run remaining e2e tests
         working-directory: backend
-        run: ./mvnw -B -Pe2e \
-          -Dcucumber.filter.tags='not @KARTY-47-empty-metrics' verify
+        run: |
+          set -euo pipefail
+          ./mvnw -B -Pe2e '-Dcucumber.filter.tags=not @KARTY-47-empty-metrics' verify
 
       - name: Upload test reports
         if: always()
