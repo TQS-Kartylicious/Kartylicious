@@ -6,10 +6,12 @@ Feature: View technical metrics
 
   Rule: Municipal Workers can view API health and telemetry state
 
-    @BR12 @BR14
+    @KARTY-47-empty-metrics @BR12 @BR14
     Scenario: Municipal Worker views metrics and the exact no-recent-telemetry message
       Given I am signed in as a municipal worker
       Then the technical metrics show "Booking API latency (p95)" as "N/A"
+      And the technical metrics show "Hub list API latency (p95)" as "N/A"
+      When I generate a hub-list latency observation as an End User
       And the technical metrics show "Hub list API latency (p95)" as a measured value in milliseconds
       And the technical metrics show "Hub detail API latency (p95)" as "N/A"
       And the technical metrics show "API error rate" as "0%"

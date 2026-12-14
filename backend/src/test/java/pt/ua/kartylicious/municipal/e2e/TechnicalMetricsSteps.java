@@ -21,6 +21,7 @@ import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
+import tools.jackson.databind.json.JsonMapper;
 
 public class TechnicalMetricsSteps {
   private static final String TEST_METRICS_KEY = "kartylicious.test.technicalMetrics";
@@ -86,6 +87,43 @@ public class TechnicalMetricsSteps {
     configureMetricsMock(snapshot(100.0, 80.0, 90.0, 0.0, 2.0, false, null), 200, delayMillis);
   }
 
+  @When("I generate a hub-list latency observation as an End User")
+  public void generateHubListLatencyObservation() throws Exception {
+    var suffix = UUID.randomUUID().toString();
+    var email = "metrics-" + suffix + "@example.test";
+    var password = "strong-pass-123";
+    var registration =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/registration",
+                RequestOptions.create()
+                    .setData(
+                        Map.of(
+                            "username", "metrics-" + suffix,
+                            "email", email,
+                            "password", password)));
+    assertThat(registration.status()).isEqualTo(201);
+
+    var login =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/auth/login",
+                RequestOptions.create()
+                    .setData(Map.of("user", email, "password", password)));
+    assertThat(login.status()).isEqualTo(200);
+    var token = JsonMapper.builder().build().readTree(login.text()).get("token").asText();
+
+    var hubs =
+        page()
+            .request()
+            .get(
+                E2eSupport.baseUrl() + "/api/hubs",
+                RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+    assertThat(hubs.status()).isEqualTo(200);
+  }
+
   @When("telemetry becomes delayed while the dashboard is open")
   public void telemetryBecomesDelayed() throws Exception {
     requestsBeforeTelemetry = technicalMetricsRequests.get();
@@ -120,6 +158,13 @@ public class TechnicalMetricsSteps {
 
   @Then("the technical metrics show {string} as a measured value in milliseconds")
   public void showsMeasuredLatency(String label) {
+    page()
+        .waitForFunction(
+            "(metricLabel) => Array.from(document.querySelectorAll('[role=\"group\"]')).some("
+                + "(card) => card.getAttribute('aria-label') === metricLabel "
+                + "&& /\\b\\d+(?:\\.\\d+)? ms\\b/.test(card.textContent || ''))",
+            label,
+            new Page.WaitForFunctionOptions().setTimeout(8000));
     assertThat(metric(label).innerText()).containsPattern("\\b\\d+(?:\\.\\d+)? ms\\b");
   }
 

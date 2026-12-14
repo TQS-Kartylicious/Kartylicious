@@ -44,6 +44,7 @@ Feature: Manage payment method
     @BR7
     Scenario: Block an immediate ride without a payment method
       Given I am a newly registered End User without a payment method
+      And the "K-101" mini-kart is available at the "Central Square" municipal hub
       When I select the "K-101" mini-kart for an immediate ride
       And I click "Start Ride" for the "K-101" mini-kart
       Then I see the ride error "Add a payment method first."

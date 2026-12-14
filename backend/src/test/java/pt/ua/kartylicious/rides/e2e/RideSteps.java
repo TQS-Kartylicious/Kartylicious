@@ -81,7 +81,6 @@ public class RideSteps {
 
   @When("I select the {string} mini-kart for an immediate ride")
   public void selectKartForImmediateRide(String kartId) {
-    selectHub("Central Square");
     kartCard(kartId)
         .getByRole(
             AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Select kart").setExact(true))
