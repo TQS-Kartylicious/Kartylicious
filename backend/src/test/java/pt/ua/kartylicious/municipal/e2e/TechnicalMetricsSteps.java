@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,15 +22,23 @@ import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
+import tools.jackson.databind.json.JsonMapper;
 
 public class TechnicalMetricsSteps {
   private static final String TEST_METRICS_KEY = "kartylicious.test.technicalMetrics";
   private static final String METRICS_ENDPOINT = "/api/municipal/technical-metrics";
+  private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String MOCK_FETCH_SCRIPT =
       """
       const config = JSON.parse(sessionStorage.getItem('kartylicious.test.technicalMetrics') || '{}');
       if (config.enabled) {
-        const metrics = { ...config, requests: 0, active: 0, maxActive: 0 };
+        const metrics = {
+          ...config,
+          requests: 0,
+          active: 0,
+          maxActive: 0,
+          authorizationHeaders: [],
+        };
         window.__technicalMetricsMock = metrics;
         const originalFetch = window.fetch.bind(window);
         window.fetch = async (input, init = {}) => {
@@ -39,6 +48,9 @@ public class TechnicalMetricsSteps {
           }
           metrics.requests += 1;
           metrics.active += 1;
+          metrics.authorizationHeaders.push(
+            new Headers(init.headers).get('Authorization'),
+          );
           metrics.maxActive = Math.max(metrics.maxActive, metrics.active);
           try {
             await new Promise((resolve, reject) => {
@@ -69,6 +81,10 @@ public class TechnicalMetricsSteps {
       """;
   private final AtomicInteger technicalMetricsRequests = new AtomicInteger();
   private int requestsBeforeTelemetry;
+  private String previousMetricsToken;
+  private String replacementMetricsToken;
+  private int requestsAtReplacementPoll;
+  private int headersBeforeReplacement;
 
   @Given("I am observing requests to the technical metrics endpoint")
   public void observeTechnicalMetricsRequests() {
@@ -84,6 +100,33 @@ public class TechnicalMetricsSteps {
   @Given("the technical metrics endpoint delays its response for {int} milliseconds")
   public void delaysResponse(int delayMillis) {
     configureMetricsMock(snapshot(100.0, 80.0, 90.0, 0.0, 2.0, false, null), 200, delayMillis);
+  }
+
+  @Given("I record a successful hub-list request for latency")
+  public void recordSuccessfulHubListRequest() throws Exception {
+    var client = page().request();
+    var suffix = UUID.randomUUID();
+    var username = "karty-47-latency-" + suffix;
+    var email = username + "@example.test";
+    var password = "synthetic-latency-password";
+    var registration =
+        client.post(
+            E2eSupport.baseUrl() + "/api/registration",
+            RequestOptions.create()
+                .setData(Map.of("username", username, "email", email, "password", password)));
+    assertThat(registration.status()).isEqualTo(201);
+
+    var login =
+        client.post(
+            E2eSupport.baseUrl() + "/api/auth/login",
+            RequestOptions.create().setData(Map.of("user", email, "password", password)));
+    assertThat(login.status()).isEqualTo(200);
+    var token = JSON.readTree(login.text()).path("token").asText();
+    var hubs =
+        client.get(
+            E2eSupport.baseUrl() + "/api/hubs",
+            RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+    assertThat(hubs.status()).isEqualTo(200);
   }
 
   @When("telemetry becomes delayed while the dashboard is open")
@@ -120,6 +163,13 @@ public class TechnicalMetricsSteps {
 
   @Then("the technical metrics show {string} as a measured value in milliseconds")
   public void showsMeasuredLatency(String label) {
+    page()
+        .waitForFunction(
+            "(label) => Array.from(document.querySelectorAll('[role=\"group\"]')).some("
+                + "card => card.getAttribute('aria-label') === label "
+                + "&& /\\b\\d+(?:\\.\\d+)? ms\\b/.test(card.innerText))",
+            label,
+            new Page.WaitForFunctionOptions().setTimeout(8000));
     assertThat(metric(label).innerText()).containsPattern("\\b\\d+(?:\\.\\d+)? ms\\b");
   }
 
@@ -231,6 +281,100 @@ public class TechnicalMetricsSteps {
     var before = requestCount();
     page().waitForTimeout(5500);
     assertThat(requestCount()).isEqualTo(before);
+  }
+
+  @When("I sign in as a different municipal worker")
+  public void signInAsDifferentMunicipalWorker() throws Exception {
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.active === 1",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(3000));
+    previousMetricsToken =
+        (String) page().evaluate("() => sessionStorage.getItem('kartylicious.auth.token')");
+
+    var adminEmail =
+        E2eSupport.environmentOr("e2e.admin.email", "E2E_ADMIN_EMAIL", "admin@kartylicious.test");
+    var adminPassword =
+        E2eSupport.environmentOr(
+            "e2e.admin.password", "E2E_ADMIN_PASSWORD", "change-me-admin-pass");
+    var adminLogin =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/auth/login",
+                RequestOptions.create().setData(Map.of("user", adminEmail, "password", adminPassword)));
+    assertThat(adminLogin.status()).isEqualTo(200);
+    var adminToken = JSON.readTree(adminLogin.text()).path("token").asText();
+    var suffix = UUID.randomUUID();
+    var username = "municipal-poll-" + suffix;
+    var email = username + "@example.test";
+    var password = "synthetic-municipal-password";
+    var creation =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/admin/users",
+                RequestOptions.create()
+                    .setHeader("Authorization", "Bearer " + adminToken)
+                    .setData(
+                        Map.of(
+                            "username", username,
+                            "email", email,
+                            "password", password,
+                            "role", "MUNICIPAL_WORKER")));
+    assertThat(creation.status()).isEqualTo(201);
+
+    page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Logout")).click();
+    page().waitForURL("**/login");
+    page()
+        .waitForFunction(
+            "() => window.__technicalMetricsMock.active === 0",
+            null,
+            new Page.WaitForFunctionOptions().setTimeout(2000));
+    headersBeforeReplacement =
+        ((Number)
+                page()
+                    .evaluate(
+                        "() => window.__technicalMetricsMock.authorizationHeaders.length"))
+            .intValue();
+
+    page().getByLabel("Email").fill(email);
+    page().getByLabel("Password").fill(password);
+    page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Log in")).click();
+    page().waitForURL("**/dashboard");
+    replacementMetricsToken =
+        (String) page().evaluate("() => sessionStorage.getItem('kartylicious.auth.token')");
+    assertThat(replacementMetricsToken).isNotEqualTo(previousMetricsToken);
+    page()
+        .waitForFunction(
+            "(token) => window.__technicalMetricsMock.active === 1 "
+                + "&& window.__technicalMetricsMock.authorizationHeaders.includes('Bearer ' + token)",
+            replacementMetricsToken,
+            new Page.WaitForFunctionOptions().setTimeout(3000));
+    requestsAtReplacementPoll = requestCount();
+  }
+
+  @Then("technical metrics polling uses the replacement token without overlap")
+  public void pollingUsesReplacementTokenWithoutOverlap() {
+    page().waitForTimeout(5500);
+    var metrics =
+        page()
+            .evaluate(
+                "() => ({ requests: window.__technicalMetricsMock.requests, "
+                    + "active: window.__technicalMetricsMock.active, "
+                    + "maxActive: window.__technicalMetricsMock.maxActive, "
+                    + "authorizationHeaders: window.__technicalMetricsMock.authorizationHeaders })");
+    assertThat(metrics).isInstanceOf(Map.class);
+    @SuppressWarnings("unchecked")
+    var state = (Map<String, Object>) metrics;
+    assertThat(((Number) state.get("requests")).intValue()).isEqualTo(requestsAtReplacementPoll);
+    assertThat(((Number) state.get("active")).intValue()).isEqualTo(1);
+    assertThat(((Number) state.get("maxActive")).intValue()).isEqualTo(1);
+    @SuppressWarnings("unchecked")
+    var headers = (List<String>) state.get("authorizationHeaders");
+    assertThat(headers.subList(headersBeforeReplacement, headers.size()))
+        .containsOnly("Bearer " + replacementMetricsToken);
   }
 
   @Then("the technical metrics dashboard is not available")
