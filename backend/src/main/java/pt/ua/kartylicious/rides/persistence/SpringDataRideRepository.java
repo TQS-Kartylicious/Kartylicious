@@ -12,6 +12,10 @@ import pt.ua.kartylicious.rides.RideStatus;
 interface SpringDataRideRepository extends JpaRepository<JpaRideEntity, UUID> {
   List<JpaRideEntity> findByUserIdAndStatus(UUID userId, RideStatus status);
 
+  Optional<JpaRideEntity> findByIdAndUserIdAndStatus(UUID id, UUID userId, RideStatus status);
+
+  List<JpaRideEntity> findByUserIdAndStatusOrderByEndedAtDescIdAsc(UUID userId, RideStatus status);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select r from JpaRideEntity r where r.id = :rideId")
   Optional<JpaRideEntity> lockById(UUID rideId);

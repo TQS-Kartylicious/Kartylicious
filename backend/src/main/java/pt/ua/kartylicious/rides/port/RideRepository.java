@@ -10,5 +10,9 @@ public interface RideRepository {
 
   List<Ride> findActiveByUser(UUID userId);
 
+  Optional<Ride> findCompletedByIdAndUser(UUID rideId, UUID userId);
+
+  List<Ride> findCompletedByUser(UUID userId);
+
   Optional<Ride> lockById(UUID rideId);
 }

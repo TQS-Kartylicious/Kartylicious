@@ -1,5 +1,11 @@
 import { apiFetch } from './apiClient.js'
 
+export async function getTripHistory(token) {
+  const response = await apiFetch('/api/rides', {}, token)
+  if (!response.ok) throw new Error('We could not load your trip history.')
+  return response.json()
+}
+
 export async function getActiveRide(token) {
   const response = await apiFetch('/api/rides/active', {}, token)
   if (response.status === 204) return null

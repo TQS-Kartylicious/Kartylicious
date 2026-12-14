@@ -11,6 +11,7 @@ const recordCleanup = requestMetrics('cleanup')
 const recordHubList = requestMetrics('hub_list')
 const recordHubDetail = requestMetrics('hub_detail')
 const recordBrowse = requestMetrics('health')
+const recordTripActivity = requestMetrics('trip_activity', 'expected_4xx')
 const bookingSuccessLatency = new Trend('booking_success_latency_ms', true)
 const bookingSuccessRate = new Rate('booking_success_rate')
 const bookingPeakErrors = new Rate('booking_peak_http_5xx_rate')
@@ -40,6 +41,12 @@ const thresholds = {
     hub_list_unexpected: ['count==0'],
     hub_detail_unexpected: ['count==0'],
     discovery_peak_http_5xx_rate: ['rate<0.01'],
+  },
+  'trip-activity': {
+    trip_activity_http_5xx_rate: ['rate<0.01'],
+    trip_activity_successes: ['count>0'],
+    trip_activity_expected_4xx: ['count>0'],
+    trip_activity_unexpected: ['count==0'],
   },
   health: { health_availability: ['rate>=0.995'], health_requests: ['count==60'] },
 }
@@ -113,6 +120,39 @@ function discover(token, index, measured) {
   }
 }
 
+function tripActivity(token, index) {
+  const rideId = input.activeRides[index]
+  const receiptId = input.completedRides[index]
+
+  const reservations = request('GET', '/api/bookings/active', token)
+  const bookings = json(reservations)
+  recordTripActivity(reservations, reservations.status === 200 && Array.isArray(bookings) &&
+    bookings.length === 0)
+
+  const active = request('GET', '/api/rides/active', token)
+  const ride = json(active)
+  recordTripActivity(active, active.status === 200 && ride?.id === rideId &&
+    typeof ride.estimatedCharge === 'number')
+
+  const history = request('GET', '/api/rides', token)
+  const trips = json(history)
+  recordTripActivity(history, history.status === 200 && Array.isArray(trips) &&
+    trips.length === 1 && trips[0].id === receiptId)
+
+  const receipt = request('GET', `/api/rides/${receiptId}/receipt`, token)
+  const saved = json(receipt)
+  const components = [saved?.fare?.baseFare, saved?.fare?.durationCharge, saved?.fare?.overtimeFee]
+  recordTripActivity(receipt, receipt.status === 200 && saved?.id === receiptId &&
+    components.every((amount) => typeof amount === 'number') &&
+    components.reduce((total, amount) => total + Math.round(amount * 100), 0) ===
+      Math.round(saved.finalCharge * 100))
+
+  const otherReceipt = input.completedRides[(index + 1) % input.completedRides.length]
+  const forbidden = request('GET', `/api/rides/${otherReceipt}/receipt`, token)
+  recordTripActivity(forbidden, false, forbidden.status === 404 &&
+    json(forbidden)?.message === 'Ride not found.')
+}
+
 export default function () {
   if (suite === 'health') {
     const response = request('GET', '/actuator/health')
@@ -123,7 +163,8 @@ export default function () {
   }
   const index = exec.vu.idInTest - 1
   const measured = Date.now() - exec.scenario.startTime >= warmupMs
-  if (suite === 'booking') book(input.tokens[index], index, measured)
+  if (suite === 'trip-activity') tripActivity(input.tokens[index], index)
+  else if (suite === 'booking') book(input.tokens[index], index, measured)
   else discover(input.tokens[index], index, measured)
   sleep(0.25)
 }

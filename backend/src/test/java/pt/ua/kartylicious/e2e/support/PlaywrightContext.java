@@ -12,7 +12,7 @@ public class PlaywrightContext {
   private static final String BROWSER_SCENARIOS =
       "@KARTY-35 or @KARTY-36 or @KARTY-37 or @KARTY-38 or @KARTY-39 or @KARTY-40"
           + " or @KARTY-51 or @KARTY-52 or @KARTY-53"
-          + " or @operator-fleet";
+          + " or @operator-fleet or @KARTY-43 or @KARTY-41";
 
   private static Playwright playwright;
   private static Browser browser;

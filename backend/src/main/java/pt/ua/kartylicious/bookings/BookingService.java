@@ -16,9 +16,11 @@ import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.rides.FareCalculator;
 
 @Service
 public class BookingService {
+  private final FareCalculator fareCalculator;
   private final HubRepository hubRepository;
   private final BookingRepository bookingRepository;
   private final PaymentPort paymentPort;
@@ -28,6 +30,7 @@ public class BookingService {
   private final Clock clock;
 
   public BookingService(
+      FareCalculator fareCalculator,
       HubRepository hubRepository,
       BookingRepository bookingRepository,
       PaymentPort paymentPort,
@@ -35,6 +38,7 @@ public class BookingService {
       ReservationLifecycleService reservationLifecycleService,
       MunicipalRulesProperties municipalRules,
       Clock clock) {
+    this.fareCalculator = fareCalculator;
     this.hubRepository = hubRepository;
     this.bookingRepository = bookingRepository;
     this.paymentPort = paymentPort;
@@ -145,6 +149,9 @@ public class BookingService {
   }
 
   private BookingResponse toResponse(Booking booking, String message) {
+    var projectedCharge = booking.status() == BookingStatus.ACTIVE
+        ? fareCalculator.projectedCharge(Duration.between(booking.startsAt(), booking.endsAt()))
+        : null;
     return new BookingResponse(
         booking.id(),
         booking.hubId(),
@@ -152,6 +159,7 @@ public class BookingService {
         booking.startsAt(),
         booking.endsAt(),
         booking.status().name(),
-        message);
+        message,
+        projectedCharge);
   }
 }

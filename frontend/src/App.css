@@ -1107,6 +1107,32 @@
   font-size: 18px;
 }
 
+.ride-receipt {
+  width: min(100%, 16rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.ride-receipt__items {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #b8dfc5;
+}
+
+.ride-receipt__items dd {
+  margin: 0;
+  text-align: right;
+}
+
+.ride-receipt__total {
+  margin: 6px 0 0;
+  color: #225c38;
+  font-weight: 750;
+  text-align: right;
+}
+
 .ride-timer {
   color: #225c38;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1138,6 +1164,55 @@
 .kart-start:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.active-trips .active-booking,
+.active-booking .active-trip__actions {
+  flex-wrap: wrap;
+}
+
+.active-trip__details {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.trip-history {
+  margin-top: 24px;
+}
+
+.trip-history h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.trip-history__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trip-history__list > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.trip-history__list h4,
+.trip-history__list p {
+  margin: 0;
+}
+
+.trip-history__list summary {
+  margin: 4px 0;
+  cursor: pointer;
 }
 
 .kart-start {

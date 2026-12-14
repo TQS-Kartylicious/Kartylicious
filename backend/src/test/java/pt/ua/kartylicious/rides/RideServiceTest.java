@@ -20,6 +20,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -57,16 +59,18 @@ class RideServiceTest {
   @Mock private TelemetryPort telemetryPort;
 
   private RideService rideService;
+  private MunicipalRulesProperties municipalRules;
 
   @BeforeEach
   void setUp() {
-    var municipalRules = new MunicipalRulesProperties();
+    municipalRules = new MunicipalRulesProperties();
     municipalRules.setBaseFare(new BigDecimal("2.00"));
     municipalRules.setPerMinuteRate(new BigDecimal("0.50"));
     municipalRules.setOvertimeFee(new BigDecimal("3.00"));
     municipalRules.setMaximumRideDurationMinutes(60);
     rideService =
         new RideService(
+            new FareCalculator(municipalRules),
             hubRepository,
             reservationLifecycleService,
             rideRepository,
@@ -110,7 +114,7 @@ class RideServiceTest {
     assertThat(response.endedAt()).isEqualTo(NOW);
     verify(telemetryPort).lockVehicle(KART_ID);
     verify(paymentPort)
-        .captureFinalCharge(USER_ID, AUTHORIZATION_ID, RIDE_ID, new BigDecimal("7.00"));
+        .captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("7.00"));
     verify(hubRepository)
         .parkKartAtHub(DESTINATION_HUB_ID, KART_ID, KartStatus.AVAILABLE);
 
@@ -145,7 +149,88 @@ class RideServiceTest {
 
     assertThat(response.finalCharge()).isEqualByComparingTo("35.50");
     verify(paymentPort)
-        .captureFinalCharge(USER_ID, AUTHORIZATION_ID, RIDE_ID, new BigDecimal("35.50"));
+        .captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("35.50"));
+  }
+
+  @Requirement("KARTY-43")
+  @ParameterizedTest
+  @CsvSource({"3599, 0.00", "3600, 0.00", "3601, 3.00"})
+  void immediateRideOvertimeStartsAfterTheMunicipalLimit(long elapsedSeconds, String overtimeFee) {
+    givenActiveRide(NOW.minusSeconds(elapsedSeconds), RIDE_ID);
+    givenReturnConditions(80, false, true, 2, List.of());
+
+    var completion = rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
+
+    assertThat(completion.fare().overtimeFee()).isEqualByComparingTo(overtimeFee);
+    assertThat(completion.finalCharge()).isEqualByComparingTo(completion.fare().total());
+    verify(paymentPort).captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, completion.finalCharge());
+  }
+
+  @Requirement("KARTY-43")
+  @ParameterizedTest
+  @CsvSource({"600, 1, 0.00", "600, 0, 0.00", "600, -1, 3.00", "3900, 1, 0.00"})
+  void reservedRideOvertimeStartsAfterTheReservedEnd(
+      long elapsedSeconds, long secondsUntilReservedEnd, String overtimeFee) {
+    givenActiveRide(NOW.minusSeconds(elapsedSeconds), AUTHORIZATION_ID);
+    givenReturnConditions(80, false, true, 2, List.of());
+    when(reservationLifecycleService.completedReservationEnd(AUTHORIZATION_ID, USER_ID))
+        .thenReturn(Optional.of(NOW.plusSeconds(secondsUntilReservedEnd)));
+
+    var completion = rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
+
+    assertThat(completion.fare().overtimeFee()).isEqualByComparingTo(overtimeFee);
+    assertThat(completion.finalCharge()).isEqualByComparingTo(completion.fare().total());
+    verify(paymentPort)
+        .captureFinalCharge(USER_ID, AUTHORIZATION_ID, RIDE_ID, completion.finalCharge());
+  }
+
+  @Requirement("KARTY-43")
+  @Test
+  void missingReservationPreventsFinalCharge() {
+    givenActiveRide(NOW.minusSeconds(600), AUTHORIZATION_ID);
+    givenReturnConditions(80, false, true, 2, List.of());
+
+    assertThatThrownBy(() -> rideService.end(
+        RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
+        .isInstanceOf(RideCompletionException.class);
+
+    verify(telemetryPort, never()).lockVehicle(any());
+    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(rideRepository, never()).save(any());
+  }
+
+  @Requirement("KARTY-41")
+  @Test
+  void activeRideEstimateUsesTheReservationCutoffAndCurrentDuration() {
+    var ride = new Ride(
+        RIDE_ID, USER_ID, HUB_ID, KART_ID, NOW.minusSeconds(600), null, null, null,
+        AUTHORIZATION_ID, RideStatus.ACTIVE);
+    when(rideRepository.findActiveByUser(USER_ID)).thenReturn(List.of(ride));
+    when(reservationLifecycleService.completedReservationEnd(AUTHORIZATION_ID, USER_ID))
+        .thenReturn(Optional.of(NOW.minusSeconds(1)));
+
+    var response = rideService.activeRide(USER_ID).orElseThrow();
+
+    assertThat(response.estimatedCharge()).isEqualByComparingTo("10.00");
+    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+  }
+
+  @Requirement("KARTY-43")
+  @Test
+  void itemizedFarePreservesTotalRoundingWithFractionalCentRates() {
+    municipalRules.setBaseFare(new BigDecimal("0.004"));
+    municipalRules.setPerMinuteRate(new BigDecimal("0.0001"));
+    municipalRules.setOvertimeFee(new BigDecimal("0.005"));
+    givenActiveRide(NOW.minusSeconds(61 * 60), RIDE_ID);
+    givenReturnConditions(80, false, true, 2, List.of());
+
+    var completion = rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
+
+    assertThat(completion.fare())
+        .isEqualTo(new RideFare(new BigDecimal("0.00"), new BigDecimal("0.01"),
+            new BigDecimal("0.01")));
+    assertThat(completion.finalCharge()).isEqualByComparingTo("0.02");
+    verify(paymentPort).captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("0.02"));
   }
 
   @Test
@@ -508,14 +593,14 @@ class RideServiceTest {
   }
 
   @Test
-  @Requirement("KARTY-37")
+  @Requirement({"KARTY-37", "KARTY-43"})
   void rejectsAnImmediateRideWhenDepositAuthorizationFails() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
 
     assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
         .isInstanceOf(RideDepositAuthorizationException.class)
-        .hasMessage("Security deposit authorization failed.");
+        .hasMessage("Update your payment method");
 
     verify(rideRepository, never()).save(any());
   }
@@ -541,6 +626,10 @@ class RideServiceTest {
   }
 
   private void givenActiveRide(Instant startedAt) {
+    givenActiveRide(startedAt, RIDE_ID);
+  }
+
+  private void givenActiveRide(Instant startedAt, UUID authorizationId) {
     when(rideRepository.lockById(RIDE_ID))
         .thenReturn(
             Optional.of(
@@ -553,7 +642,7 @@ class RideServiceTest {
                     null,
                     null,
                     null,
-                    AUTHORIZATION_ID,
+                    authorizationId,
                     RideStatus.ACTIVE)));
   }
 
