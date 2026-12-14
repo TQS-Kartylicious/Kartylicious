@@ -10,6 +10,7 @@ import com.microsoft.playwright.options.RequestOptions;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
@@ -223,6 +224,31 @@ public class RideSteps {
   @Then("the final charge is displayed")
   public void finalChargeIsDisplayed() {
     assertThat(page().getByText(Pattern.compile("Final charge: €\\d+\\.\\d{2}"))).isVisible();
+  }
+
+  @Given("the reserved period for the {string} mini-kart has ended")
+  public void reservedPeriodEnded(String kartId) throws Exception {
+    try (var connection = E2eDatabaseSupport.openConnection();
+        var statement = connection.prepareStatement(
+            "update bookings set ends_at = current_timestamp - interval '1 second' "
+                + "where kart_id = ? and status = 'COMPLETED'")) {
+      statement.setString(1, kartId);
+      org.assertj.core.api.Assertions.assertThat(statement.executeUpdate()).isEqualTo(1);
+    }
+  }
+
+  @Then("the itemized receipt shows an overtime fee of {string}")
+  public void receiptShowsFare(String overtimeFee) {
+    var receipt = page().getByRole(
+        AriaRole.STATUS, new Page.GetByRoleOptions().setName("Ride completed"));
+    var amounts = receipt.locator("dd");
+    assertThat(receipt.locator("dt"))
+        .hasText(new String[] {"Base fare", "Time charge", "Overtime fee"});
+    assertThat(amounts.nth(2)).hasText(overtimeFee);
+    var total = amounts.allTextContents().stream()
+        .map(amount -> new BigDecimal(amount.substring(1)))
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    assertThat(receipt.getByText("Final charge: €" + total.toPlainString())).isVisible();
   }
 
   @Then("my active ride remains in progress")

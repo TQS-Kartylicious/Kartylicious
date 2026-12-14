@@ -11,4 +11,17 @@ public record RideCompletionResponse(
     String status,
     String kartStatus,
     BigDecimal finalCharge,
-    String message) {}
+    String message,
+    RideFare fare) {
+
+  public RideCompletionResponse(
+      UUID id,
+      String endHubId,
+      Instant endedAt,
+      String status,
+      String kartStatus,
+      BigDecimal finalCharge,
+      String message) {
+    this(id, endHubId, endedAt, status, kartStatus, finalCharge, message, null);
+  }
+}

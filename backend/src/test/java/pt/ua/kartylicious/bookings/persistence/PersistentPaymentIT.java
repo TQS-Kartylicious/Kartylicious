@@ -157,12 +157,12 @@ class PersistentPaymentIT {
   }
 
   @Test
-  @Requirement({"KARTY-36", "KARTY-37"})
+  @Requirement({"KARTY-36", "KARTY-37", "KARTY-43"})
   void configuredDeclineCreatesNeitherBookingNorRideNorHold() {
     assertThatThrownBy(() -> bookings.book(window(10, 20), DECLINED))
-        .hasMessage("Security deposit authorization failed.");
+        .hasMessage("Update your payment method");
     assertThatThrownBy(() -> rides.start(new RideRequest(HUB, KART), DECLINED))
-        .hasMessage("Security deposit authorization failed.");
+        .hasMessage("Update your payment method");
     assertThat(count("bookings")).isZero();
     assertThat(count("rides")).isZero();
     assertThat(count("payment_authorizations")).isZero();
@@ -184,14 +184,17 @@ class PersistentPaymentIT {
     assertThat(count("payment_authorizations")).isZero();
   }
 
-  @Test
-  @Requirement("KARTY-38")
-  void reservedRideSettlesItsBookingHoldAtTheConfiguredFare() {
+  @ParameterizedTest
+  @CsvSource({"60, 0.00, 7.00", "0, 0.00, 7.00", "-60, 3.00, 10.00"})
+  @Requirement({"KARTY-38", "KARTY-43"})
+  void reservedRideSettlesItsBookingHoldAtTheConfiguredFare(
+      long secondsUntilReservedEnd, BigDecimal overtime, BigDecimal finalFare) {
     var hold = reserve();
     assertThat(authorizationStatus(hold)).isEqualTo("AUTHORIZED");
     makeCurrent(hold);
     var ride = rides.start(new RideRequest(HUB, KART, hold), USER).id();
-    endAtNow(hold);
+    jdbc.update("update bookings set ends_at = ? where id = ?",
+        Timestamp.from(NOW.plusSeconds(secondsUntilReservedEnd)), hold);
     lifecycle.expireKart(KART);
     assertThat(bookingStatus(hold)).isEqualTo("COMPLETED");
     assertThat(authorizationStatus(hold)).isEqualTo("AUTHORIZED");
@@ -200,16 +203,21 @@ class PersistentPaymentIT {
 
     var completion = rides.end(ride, new RideCompletionRequest(HUB), USER);
 
-    assertThat(completion.finalCharge()).isEqualByComparingTo(FARE);
+    assertThat(completion.finalCharge()).isEqualByComparingTo(finalFare);
+    assertThat(completion.fare().baseFare()).isEqualByComparingTo("2.00");
+    assertThat(completion.fare().durationCharge()).isEqualByComparingTo("5.00");
+    assertThat(completion.fare().overtimeFee()).isEqualByComparingTo(overtime);
     assertThat(authorizationStatus(hold)).isEqualTo("SETTLED");
+    assertThat(payments.hasAuthorizedDeposit(USER, hold)).isFalse();
     assertThat(jdbc.queryForObject("select authorization_id from payment_settlements where ride_id = ?",
         UUID.class, ride)).isEqualTo(hold);
-    assertThat(amount(ride)).isEqualByComparingTo(FARE);
+    assertThat(amount(ride)).isEqualByComparingTo(finalFare);
+    assertThat(rides.receipt(ride, USER).fare()).isEqualTo(completion.fare());
     assertThat(count("payment_authorizations")).isEqualTo(1);
   }
 
   @Test
-  @Requirement("KARTY-38")
+  @Requirement({"KARTY-38", "KARTY-43"})
   void rolledBackRideCompletionRestoresAuthorizationAndParkingAndCanBeRetriedWithOvertime() {
     var ride = rides.start(new RideRequest(HUB, KART), USER).id();
     prepareReturn(ride, 61);
@@ -223,6 +231,8 @@ class PersistentPaymentIT {
 
     assertThat(authorizationStatus(ride)).isEqualTo("AUTHORIZED");
     assertThat(count("payment_settlements")).isZero();
+    assertThat(count("rides where base_fare is not null or duration_charge is not null "
+        + "or overtime_fee is not null")).isZero();
     assertThat(kartStatus()).isEqualTo("IN_USE");
     assertThat(rides.activeRide(USER).orElseThrow().id()).isEqualTo(ride);
 

@@ -42,4 +42,9 @@ public class DatabaseResetHooks {
               + "(SELECT count(*) FROM karts k WHERE k.hub_id = h.id)");
     }
   }
+
+  @Before(value = "@KARTY-43", order = 0)
+  public void resetFareScenarioFleetState() throws Exception {
+    resetFleetState();
+  }
 }

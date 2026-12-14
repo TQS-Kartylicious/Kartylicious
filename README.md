@@ -107,6 +107,17 @@ to start them fail authorization. A legacy active ride without a hold cannot
 be settled. Use a fresh disposable database for demos involving legacy test
 data, or handle the records explicitly before deployment.
 
+## Ride receipts
+
+Ride completion returns the final charge and a `fare` breakdown containing
+`baseFare`, `durationCharge` and `overtimeFee` in euros. The ride owner can
+retrieve those saved amounts and the trip details from
+`GET /api/rides/{rideId}/receipt` with an End User token. Older completed rides
+retain their original `finalCharge` and have no fare breakdown.
+
+Settlement records one simulated fare charge and closes its hold. The
+simulator tracks authorization status without a monetary deposit balance.
+
 ## Production deployment
 
 Every push to `main` runs the CI checks. When they pass, the separate CD

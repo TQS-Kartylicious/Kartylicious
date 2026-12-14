@@ -1107,6 +1107,32 @@
   font-size: 18px;
 }
 
+.ride-receipt {
+  width: min(100%, 16rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.ride-receipt__items {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #b8dfc5;
+}
+
+.ride-receipt__items dd {
+  margin: 0;
+  text-align: right;
+}
+
+.ride-receipt__total {
+  margin: 6px 0 0;
+  color: #225c38;
+  font-weight: 750;
+  text-align: right;
+}
+
 .ride-timer {
   color: #225c38;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
