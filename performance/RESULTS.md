@@ -37,3 +37,30 @@ of SLO3 use the [fresh 50-user rerun](results/2026-11-26-booking-recheck/booking
 ```sh
 python3 -B performance/run.py booking --output performance/results/booking-reproduction
 ```
+
+## KARTY-567 trip activity, 12 December 2026
+
+The workload ran against application revision `c5404bb4fb19a74c3637dcc6878b0283e357951b`
+on an Ubuntu 26.04.1 host with 16 logical CPUs. The disposable Compose stack
+used Docker Engine 29.1.3, Compose 2.40.3, Java 21, PostgreSQL 16, Mosquitto 2
+and k6 1.5.0. Fifty authenticated synthetic riders ran for 90 seconds
+(90.20 seconds including request completion).
+
+| Measurement | Result |
+| --- | ---: |
+| Total requests | 87,810 |
+| Successful responses | 70,248 |
+| Expected cross-user receipt rejections | 17,562 |
+| Unexpected 4xx responses | 0 |
+| HTTP 5xx responses | 0 |
+| Network failures or timeouts | 0 |
+| Eligible HTTP responses | 70,248 |
+| SLO3 threshold | **PASS** (0.00% vs. <1%) |
+
+This run covers active reservations, active ride estimates, completed trip history
+and owner-scoped receipts. Ride starts and fare capture used the real API during
+fixture preparation. The 50-user result covers the measured read workload.
+The November evidence above covers its separately measured booking, cancellation
+and discovery workloads.
+
+[Aggregate k6 evidence](results/2026-12-12-trip-activity/trip-activity.json)
