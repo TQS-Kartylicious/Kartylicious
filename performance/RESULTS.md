@@ -23,6 +23,20 @@ python3 -B performance/run.py all --output performance/results/reproduction
 | SLO5 | Zero double-bookings and capacity overflows with at least 20 simultaneous requests | Each 20-account burst had one HTTP 200 and 19 expected 409s. Dispatch offsets were within 1 ms of each target. Read-only SQL confirmed one active reservation and one authorization with zero overlapping pairs. Return occupancy reached 2/2, exactly one settlement was captured, and 19 rides and holds stayed active and uncharged. | PASS |
 | SLO6 | Backend availability ≥99.5% during active deployment windows and correct BR15 evaluation against the configured fleet target ≥95% | Local health returned `UP` on 60/60 probes over 60.00 s (100%, zero failures). Deployment-window availability is **NOT VERIFIED**. No BR15 target configuration or SLA evaluation was found in the current application, so fleet evaluation is **NOT IMPLEMENTED**. | PARTIAL |
 
+**KARTY-570 local recheck on 12 December 2026.** A disposable Compose deployment
+of application revision `06881da177af637cc63cf169730e478aec62c643` returned HTTP 200
+with `UP` on 60 of 60 probes over 60.00 seconds. The local sample passed the
+99.5% threshold with zero slot overruns or network failures. The first run
+returned 61 healthy responses but failed the exact-count check when k6
+scheduled an extra probe at the window boundary. The rerun fixed the pacing
+at 60 indexed one-second slots and kept the exact-count and availability gates.
+[Aggregate health evidence](results/2026-12-12-local-health/health.json)
+
+Deployment-window verification requires monitoring data from an authorized
+deployment. BR15 boundary verification requires the fleet availability
+implementation from KARTY-46, including its fleet-state rules and configured
+target. The tested revision has no BR15 evaluator.
+
 Telemetry maxima are sampled Micrometer rolling values rather than a
 per-observation maximum reconstructed across the run. The SLO5 return test
 uses trusted SQL arrival fixtures. The SLO2 run supplies separate evidence
@@ -64,3 +78,43 @@ The November evidence above covers its separately measured booking, cancellation
 and discovery workloads.
 
 [Aggregate k6 evidence](results/2026-12-12-trip-activity/trip-activity.json)
+## KARTY-570 — Integrated SLO6 verification, 15 December 2026
+
+Following the integration of KARTY-46 into main, SLO6 verification was repeated against the integrated application in an isolated Docker Compose environment.
+
+### Backend availability
+
+| Measurement | Result |
+| --- | ---: |
+| Observation window | 60 seconds |
+| Successful health probes | 60/60 |
+| Observed availability | 100% |
+| Required availability | ≥99.5% |
+| Mean response latency | 4.43 ms |
+| p95 response latency | 5.05 ms |
+| Maximum response latency | 6.64 ms |
+| HTTP 5xx responses | 0 |
+| Network failures | 0 |
+| Probe overruns | 0 |
+| Local availability result | PASS |
+
+[Aggregate health evidence](results/2026-12-15-integrated-health-recheck/health.json)
+
+### BR15 fleet availability compliance
+
+The fleet availability evaluator introduced by KARTY-46 was verified against the integrated application.
+
+| Test suite | Tests passed | Failures |
+| --- | ---: | ---: |
+| MunicipalBusinessKpiServiceTest | 14 | 0 |
+| MunicipalBusinessKpiPersistenceIT | 10 | 0 |
+| MunicipalSlaConfigurationIT | 1 | 0 |
+| Total | 25 | 0 |
+
+The tests validate fleet availability calculation, configurable SLA thresholds, boundary conditions, rounding behaviour, empty fleet handling and configuration persistence.
+
+### Conclusion
+
+The local backend availability threshold and BR15 evaluation tests passed. Availability across remote deployment windows remains unverified because no deployment monitoring history was available for this verification.
+
+Overall SLO6 status: PARTIAL — local availability and BR15 evaluation verified; remote deployment availability not verified.
