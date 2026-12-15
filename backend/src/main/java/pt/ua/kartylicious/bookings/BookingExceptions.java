@@ -13,14 +13,25 @@ class BookingValidationException extends BookingException {
 }
 
 class KartUnavailableException extends BookingException {
+  private final boolean expectedContention;
+
   KartUnavailableException() {
+    this(false);
+  }
+
+  KartUnavailableException(boolean expectedContention) {
     super("The kart is no longer available.");
+    this.expectedContention = expectedContention;
+  }
+
+  boolean expectedContention() {
+    return expectedContention;
   }
 }
 
 class DepositAuthorizationException extends BookingException {
   DepositAuthorizationException() {
-    super("Security deposit authorization failed.");
+    super("Update your payment method");
   }
 }
 

@@ -107,7 +107,35 @@ to start them fail authorization. A legacy active ride without a hold cannot
 be settled. Use a fresh disposable database for demos involving legacy test
 data, or handle the records explicitly before deployment.
 
+## Ride receipts
+
+Ride completion returns the final charge and a `fare` breakdown containing
+`baseFare`, `durationCharge` and `overtimeFee` in euros. The ride owner can
+retrieve those saved amounts and the trip details from
+`GET /api/rides/{rideId}/receipt` with an End User token. Older completed rides
+retain their original `finalCharge` and have no fare breakdown.
+
+Settlement records one simulated fare charge and closes its hold. The
+simulator tracks authorization status without a monetary deposit balance.
+
+An End User can read their completed rides through `GET /api/rides`, newest
+first. These entries use the saved receipt amounts. The active ride response
+includes an estimate priced at the time of the request. Active reservations
+include a projection for their full booked duration. The dashboard labels
+these separately from charges already paid.
+
 ## Production deployment
+
+CI builds and scans the backend, frontend and fleet simulator images with the
+digest-pinned Trivy release in the CI workflow. Each scan fails on a high or
+critical OS or application dependency finding, including findings without an
+available fix. Scanner failures also fail the check. The scan step log and the
+`trivy-<image>` artifact show the affected package, severity and fix version
+when available. Artifacts are uploaded on failure and retained for seven days.
+The existing CD workflow requires a successful CI result before publishing.
+The runtime images apply vendor updates to glibc and BusyBox. The simulator
+installs its MQTT client at build time and drops the package installer and
+its bundled wheel from the runtime image.
 
 Every push to `main` runs the CI checks. When they pass, the separate CD
 workflow publishes the backend, frontend and fleet-simulator images to GHCR

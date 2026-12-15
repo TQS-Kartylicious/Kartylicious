@@ -11,6 +11,7 @@ import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.hubs.TelemetryRecordResult;
 
 class JpaKartEntityTest {
   private static final Instant NOW = Instant.parse("2099-01-01T10:00:00Z");
@@ -81,7 +82,8 @@ class JpaKartEntityTest {
 
     assertThat(retired.completeMaintenance()).isFalse();
     assertThat(retired.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-2", 19, false, true, NOW), false)).isTrue();
+        new TelemetryObservation("kart-1", "hub-2", 19, false, true, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, true));
     retired.reconcileReservation(true);
     retired.setStatus(KartStatus.AVAILABLE);
     retired.updateAvailability(true, KartStatus.AVAILABLE);
@@ -97,27 +99,29 @@ class JpaKartEntityTest {
   void telemetryIgnoresOldReadingsAndTransitionsLowBatteryAndCriticalFaults() {
     var entity = kart(KartStatus.AVAILABLE, true, 40);
     var current = new TelemetryObservation("kart-1", "hub-1", 19, false, false, NOW);
-    assertThat(entity.applyTelemetry(current, false)).isFalse();
+    assertThat(entity.applyTelemetry(current, false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(entity.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
     assertThat(entity.getTelemetryHubId()).isEqualTo("hub-1");
     assertThat(entity.getTelemetryRecordedAt()).isEqualTo(NOW);
 
     assertThat(entity.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-2", 100, false, false, NOW), true)).isFalse();
+        new TelemetryObservation("kart-1", "hub-2", 100, false, false, NOW), true))
+        .isEqualTo(TelemetryRecordResult.notApplied());
     assertThat(entity.getBatteryLevel()).isEqualTo(19);
 
     assertThat(entity.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-1", 20, false, false, NOW.plusSeconds(1)), true))
-        .isFalse();
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(entity.getStatus()).isEqualTo(KartStatus.RESERVED);
 
     assertThat(entity.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-1", 80, false, true, NOW.plusSeconds(2)), false))
-        .isTrue();
+        .isEqualTo(new TelemetryRecordResult(true, true));
     assertThat(entity.getStatus()).isEqualTo(KartStatus.IN_MAINTENANCE);
     assertThat(entity.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-1", 80, false, true, NOW.plusSeconds(3)), false))
-        .isFalse();
+        .isEqualTo(new TelemetryRecordResult(true, false));
   }
 
   @Test
@@ -125,7 +129,8 @@ class JpaKartEntityTest {
   void telemetryRestoresAvailableStateAndReservationReconciliationUsesKartEligibility() {
     var lowBattery = kart(KartStatus.LOW_BATTERY, true, 19);
     assertThat(lowBattery.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-1", 20, false, false, NOW), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-1", 20, false, false, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(lowBattery.getStatus()).isEqualTo(KartStatus.AVAILABLE);
 
     var reserved = kart(KartStatus.RESERVED, true, 80);
@@ -154,7 +159,8 @@ class JpaKartEntityTest {
     var entity = kart(KartStatus.AVAILABLE, true, 80);
 
     assertThat(entity.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-2", 55, false, false, NOW), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-2", 55, false, false, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
 
     assertThat(entity.getBatteryLevel()).isEqualTo(55);
     assertThat(entity.getTelemetryHubId()).isEqualTo("hub-2");
@@ -165,7 +171,7 @@ class JpaKartEntityTest {
 
     assertThat(entity.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-3", 56, true, false, NOW.plusSeconds(1)), false))
-        .isFalse();
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat((Boolean) read(entity, "locked")).isTrue();
     assertThat(entity.getTelemetryHubId()).isEqualTo("hub-3");
     assertThat(((JpaHubEntity) read(entity, "hub")).getId()).isEqualTo("hub-1");
@@ -176,17 +182,19 @@ class JpaKartEntityTest {
   void appliesTheBr1BatteryBoundaryThroughTelemetryTransitions() {
     var boundary = kart(KartStatus.LOW_BATTERY, true, 19);
     assertThat(boundary.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(boundary.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
 
     assertThat(boundary.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-1", 20, true, false, NOW.plusSeconds(1)), false))
-        .isFalse();
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(boundary.getStatus()).isEqualTo(KartStatus.AVAILABLE);
 
     var belowBoundary = kart(KartStatus.AVAILABLE, true, 20);
     assertThat(belowBoundary.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-1", 19, true, false, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(belowBoundary.getStatus()).isEqualTo(KartStatus.LOW_BATTERY);
   }
 
@@ -196,13 +204,14 @@ class JpaKartEntityTest {
     var entity = kart(KartStatus.AVAILABLE, true, 80);
 
     assertThat(entity.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-2", 79, false, true, NOW), false)).isTrue();
+        new TelemetryObservation("kart-1", "hub-2", 79, false, true, NOW), false))
+        .isEqualTo(new TelemetryRecordResult(true, true));
     assertThat(entity.hasCriticalFault()).isTrue();
     assertThat(entity.getStatus()).isEqualTo(KartStatus.IN_MAINTENANCE);
 
     assertThat(entity.applyTelemetry(
         new TelemetryObservation("kart-1", "hub-3", 95, true, false, NOW.plusSeconds(1)), false))
-        .isFalse();
+        .isEqualTo(new TelemetryRecordResult(true, false));
     assertThat(entity.hasCriticalFault()).isTrue();
     assertThat(entity.getStatus()).isEqualTo(KartStatus.IN_MAINTENANCE);
     assertThat(entity.getBatteryLevel()).isEqualTo(95);
@@ -210,15 +219,17 @@ class JpaKartEntityTest {
   }
 
   @Test
-  @Requirement("KARTY-53")
+  @Requirement({"KARTY-47", "KARTY-53", "BR14"})
   void staleTelemetryLeavesTheNewerSnapshotAndFaultStateUntouched() {
     var entity = kart(KartStatus.AVAILABLE, true, 80);
     var newerAt = NOW.plusSeconds(10);
     assertThat(entity.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-2", 70, false, false, newerAt), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-2", 70, false, false, newerAt), false))
+        .isEqualTo(new TelemetryRecordResult(true, false));
 
     assertThat(entity.applyTelemetry(
-        new TelemetryObservation("kart-1", "hub-1", 10, true, true, NOW), false)).isFalse();
+        new TelemetryObservation("kart-1", "hub-1", 10, true, true, NOW), false))
+        .isEqualTo(TelemetryRecordResult.notApplied());
 
     assertThat(entity.getBatteryLevel()).isEqualTo(70);
     assertThat((Boolean) read(entity, "locked")).isFalse();

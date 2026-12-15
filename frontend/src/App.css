@@ -1041,6 +1041,241 @@
   flex-wrap: wrap;
 }
 
+.municipal-kpis {
+  margin-bottom: 34px;
+}
+
+.municipal-kpis__intro {
+  margin: 0 0 14px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.municipal-kpis__filter {
+  margin-top: 0;
+}
+
+.municipal-kpis__status {
+  margin: 14px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.municipal-kpis__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.municipal-kpis__card {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.municipal-kpis__label {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.municipal-kpis__value {
+  margin: 8px 0 4px;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 32px;
+  font-weight: 400;
+  letter-spacing: -0.04em;
+}
+
+.municipal-kpis__comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.municipal-kpis__comparison-item {
+  min-width: 0;
+}
+
+.municipal-kpis__comparison-label {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.municipal-kpis__comparison-value {
+  margin-top: 4px;
+  font-size: clamp(20px, 4vw, 32px);
+  white-space: nowrap;
+}
+
+.municipal-kpis__sla {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.municipal-kpis__sla--met {
+  background: #eaf7ef;
+  color: #225c38;
+}
+
+.municipal-kpis__sla--breached {
+  background: #fff0f4;
+  color: var(--danger);
+}
+
+.municipal-kpis__sla--unavailable {
+  background: #f1f2f4;
+  color: var(--ink-soft);
+}
+
+.municipal-kpis__note {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.municipal-technical-metrics {
+  margin-bottom: 34px;
+}
+
+.municipal-technical-metrics__status,
+.municipal-technical-metrics__refreshing {
+  margin: 14px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.municipal-technical-metrics__refreshing {
+  margin-top: 0;
+}
+
+.municipal-technical-metrics__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.municipal-technical-metrics__card {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.municipal-technical-metrics__label {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.municipal-technical-metrics__value {
+  margin: 8px 0 4px;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(24px, 3.2vw, 32px);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.municipal-technical-metrics__delayed {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #fff0f4;
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.municipal-technical-metrics__freshness {
+  margin: 14px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.municipal-rules__current {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.municipal-rules__hubs {
+  margin-top: 30px;
+}
+
+.municipal-rules__hubs > h4 {
+  margin: 0;
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+}
+
+.municipal-rules__capacity {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.municipal-rules__capacity label {
+  display: grid;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.municipal-rules__capacity input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid #ead4df;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.municipal-rules__capacity .kart-select {
+  min-height: 40px;
+  margin: 0;
+}
+
 .fleet-management__retired {
   margin-top: 24px;
 }
@@ -1107,6 +1342,32 @@
   font-size: 18px;
 }
 
+.ride-receipt {
+  width: min(100%, 16rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.ride-receipt__items {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #b8dfc5;
+}
+
+.ride-receipt__items dd {
+  margin: 0;
+  text-align: right;
+}
+
+.ride-receipt__total {
+  margin: 6px 0 0;
+  color: #225c38;
+  font-weight: 750;
+  text-align: right;
+}
+
 .ride-timer {
   color: #225c38;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1138,6 +1399,55 @@
 .kart-start:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.active-trips .active-booking,
+.active-booking .active-trip__actions {
+  flex-wrap: wrap;
+}
+
+.active-trip__details {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.trip-history {
+  margin-top: 24px;
+}
+
+.trip-history h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.trip-history__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trip-history__list > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.trip-history__list h4,
+.trip-history__list p {
+  margin: 0;
+}
+
+.trip-history__list summary {
+  margin: 4px 0;
+  cursor: pointer;
 }
 
 .kart-start {
@@ -1385,6 +1695,10 @@
   }
 
   .booking-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .municipal-rules__capacity {
     grid-template-columns: minmax(0, 1fr);
   }
 
