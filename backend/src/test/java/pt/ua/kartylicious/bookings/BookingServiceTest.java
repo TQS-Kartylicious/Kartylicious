@@ -1,15 +1,5 @@
 package pt.ua.kartylicious.bookings;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -17,13 +7,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import static org.mockito.ArgumentMatchers.any;
 import org.mockito.Mock;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartReservationResult;
@@ -33,6 +35,7 @@ import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.rides.FareCalculator;
 
 @ExtendWith(MockitoExtension.class)
 class BookingServiceTest {
@@ -55,15 +58,19 @@ class BookingServiceTest {
 
   @Mock private MunicipalRulesService municipalRulesService;
 
+  private MunicipalRulesProperties municipalRules;
+
   private BookingService bookingService;
 
   @BeforeEach
   void setUp() {
+    municipalRules = new MunicipalRulesProperties();
     lenient()
         .when(municipalRulesService.maximumReservationDurationMinutes())
         .thenReturn(60L);
     bookingService =
         new BookingService(
+            new FareCalculator(municipalRules),
             hubRepository,
             bookingRepository,
             paymentPort,

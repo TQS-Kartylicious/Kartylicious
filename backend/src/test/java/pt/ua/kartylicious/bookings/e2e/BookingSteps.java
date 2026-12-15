@@ -73,6 +73,16 @@ public class BookingSteps {
     page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm booking")).click();
   }
 
+  @Given("the booking authorization will be declined")
+  public void declineAuthorization() {
+    page().route(
+        "**/api/bookings",
+        route -> route.fulfill(new Route.FulfillOptions()
+            .setStatus(402)
+            .setContentType("application/json")
+            .setBody("{\"message\":\"Update your payment method\"}")));
+  }
+
   @Then("the booking page shows {string}")
   public void seeMessage(String message) {
     PlaywrightAssertions.assertThat(

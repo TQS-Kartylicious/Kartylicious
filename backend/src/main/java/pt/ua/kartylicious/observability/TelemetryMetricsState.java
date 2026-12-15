@@ -22,6 +22,11 @@ public class TelemetryMetricsState {
     lastProcessingLag.set(processingLag);
   }
 
+  void reset() {
+    lastAppliedReceipt.set(null);
+    lastProcessingLag.set(null);
+  }
+
   public Snapshot snapshot(Instant now, Duration silenceThreshold, Duration lagThreshold) {
     var receivedAt = lastAppliedReceipt.get();
     var processingLag = lastProcessingLag.get();

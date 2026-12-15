@@ -23,32 +23,34 @@ export function json(response) {
   }
 }
 
-export function requestMetrics(prefix) {
+export function requestMetrics(prefix, expectedLabel = 'conflicts') {
   const latency = new Trend(`${prefix}_latency_ms`, true)
   const requests = new Counter(`${prefix}_requests`)
   const successes = new Counter(`${prefix}_successes`)
-  const conflicts = new Counter(`${prefix}_conflicts`)
+  const expectedRejections = new Counter(`${prefix}_${expectedLabel}`)
   const unexpected = new Counter(`${prefix}_unexpected`)
+  const unexpected4xx = new Counter(`${prefix}_unexpected_4xx`)
   const serverErrors = new Counter(`${prefix}_http_5xx`)
   const serverErrorRate = new Rate(`${prefix}_http_5xx_rate`)
   const network = new Counter(`${prefix}_network_failures`)
   const auth = new Counter(`${prefix}_auth_failures`)
   const other = new Counter(`${prefix}_other_unexpected`)
 
-  return (response, success, conflict = false) => {
+  return (response, success, expectedRejection = false) => {
     const status = response.status
     const serverError = status >= 500 && status <= 599
     const authError = status === 401 || status === 403
     requests.add(1)
     latency.add(response.timings.duration)
     successes.add(Number(success))
-    conflicts.add(Number(conflict))
-    unexpected.add(Number(!success && !conflict))
+    expectedRejections.add(Number(expectedRejection))
+    unexpected.add(Number(!success && !expectedRejection))
+    unexpected4xx.add(Number(status >= 400 && status < 500 && !expectedRejection))
     serverErrors.add(Number(serverError))
     network.add(Number(status === 0))
     auth.add(Number(authError))
-    other.add(Number(!success && !conflict && !serverError && !authError && status !== 0))
-    if (!conflict && status !== 0) serverErrorRate.add(serverError)
+    other.add(Number(!success && !expectedRejection && !serverError && !authError && status !== 0))
+    if (!expectedRejection && status !== 0) serverErrorRate.add(serverError)
   }
 }
 

@@ -35,6 +35,10 @@ class RideDepositAuthorizationException extends RideException {
     this("Security deposit authorization failed.");
   }
 
+  RideDepositAuthorizationException(boolean immediateRide) {
+    super(immediateRide ? "Update your payment method" : "Security deposit authorization failed.");
+  }
+
   RideDepositAuthorizationException(String message) {
     super(message);
   }

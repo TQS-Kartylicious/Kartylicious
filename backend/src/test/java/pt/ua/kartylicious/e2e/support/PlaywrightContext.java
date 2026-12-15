@@ -14,7 +14,7 @@ public class PlaywrightContext {
           + " or @KARTY-44 or @KARTY-45 or @KARTY-47"
           + " or @KARTY-42"
           + " or @KARTY-51 or @KARTY-52 or @KARTY-53"
-          + " or @operator-fleet";
+          + " or @operator-fleet or @KARTY-43 or @KARTY-41";
 
   private static Playwright playwright;
   private static Browser browser;

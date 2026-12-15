@@ -9,6 +9,7 @@ Feature: View technical metrics
     @KARTY-47-empty-metrics @BR12 @BR14
     Scenario: Municipal Worker views metrics and the exact no-recent-telemetry message
       Given I am signed in as a municipal worker
+      And I record a successful hub-list request for latency
       Then the technical metrics show "Booking API latency (p95)" as "N/A"
       And the technical metrics show "Hub list API latency (p95)" as "N/A"
       When I generate a hub-list latency observation as an End User
@@ -43,3 +44,10 @@ Feature: View technical metrics
       And I am signed in as a municipal worker
       When I log out while the technical metrics request is active
       Then the active technical metrics request is cancelled and polling stops
+
+    @BR12
+    Scenario: Polling follows a replacement authentication token without duplication
+      Given the technical metrics endpoint delays its response for 12000 milliseconds
+      And I am signed in as a municipal worker
+      When I sign in as a different municipal worker
+      Then technical metrics polling uses the replacement token without overlap
