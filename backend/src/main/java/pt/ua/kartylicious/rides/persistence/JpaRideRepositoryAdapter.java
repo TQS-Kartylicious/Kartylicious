@@ -1,5 +1,6 @@
 package pt.ua.kartylicious.rides.persistence;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,5 +46,15 @@ public class JpaRideRepositoryAdapter implements RideRepository {
   @Override
   public Optional<Ride> lockById(UUID rideId) {
     return repository.lockById(rideId).map(JpaRideEntity::toRide);
+  }
+
+  @Override
+  public List<Ride> findOverlapping(Instant fromInclusive, Instant toExclusive) {
+    return repository
+        .findOverlapping(
+            List.of(RideStatus.ACTIVE, RideStatus.COMPLETED), fromInclusive, toExclusive)
+        .stream()
+        .map(JpaRideEntity::toRide)
+        .toList();
   }
 }

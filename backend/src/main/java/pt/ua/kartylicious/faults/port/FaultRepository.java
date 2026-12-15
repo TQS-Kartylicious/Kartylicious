@@ -1,5 +1,6 @@
 package pt.ua.kartylicious.faults.port;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,6 +15,10 @@ public interface FaultRepository {
   List<FaultReport> findReports();
 
   List<MaintenanceTicket> findTickets();
+
+  /** Returns tickets opened or closed within the half-open period. */
+  List<MaintenanceTicket> findTicketsOpenedOrClosedBetween(
+      Instant fromInclusive, Instant toExclusive);
 
   Optional<MaintenanceTicket> findTicket(UUID ticketId);
 
