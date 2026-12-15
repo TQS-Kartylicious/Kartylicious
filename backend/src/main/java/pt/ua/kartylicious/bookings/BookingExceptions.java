@@ -31,7 +31,7 @@ class KartUnavailableException extends BookingException {
 
 class DepositAuthorizationException extends BookingException {
   DepositAuthorizationException() {
-    super("Security deposit authorization failed.");
+    super("Update your payment method");
   }
 }
 

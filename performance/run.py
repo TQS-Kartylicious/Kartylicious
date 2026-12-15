@@ -94,12 +94,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def api(base, path, body=None, token=None, expected=200):
+def api(base, path, body=None, token=None, expected=200, *, method=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     request = Request(base + path, data=json.dumps(body).encode() if body is not None else None,
-                      headers=headers)
+                      headers=headers, method=method)
     try:
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=5) as response:
             require(response.status == expected, f"{path} returned HTTP {response.status}")
@@ -174,6 +174,25 @@ def return_fixture(compose, base, data):
                 LEFT JOIN karts k ON k.hub_id = h.id AND k.status <> 'IN_USE'
                 WHERE h.id = 'perf-return' GROUP BY h.capacity);
         """) == "20|1", "Expected 20 eligible rides and exactly one free destination space")
+
+
+def trip_activity_fixture(compose, base, data):
+    riders = list(zip(data["karts"], data["tokens"], strict=True))
+    require(len(riders) == 50, "Trip activity requires exactly 50 independent riders")
+    data["completedRides"] = [
+        str(UUID(api(base, "/api/rides", kart, token)["id"])) for kart, token in riders
+    ]
+    compose.check_identity()
+    compose.sql("""
+        UPDATE karts SET telemetry_hub_id = hub_id, telemetry_recorded_at = now()
+        WHERE id LIKE 'perf-kart-%' AND status = 'IN_USE';
+        """, write=True)
+    for ride_id, (kart, token) in zip(data["completedRides"], riders, strict=True):
+        receipt = api(base, f"/api/rides/{ride_id}", {"hubId": kart["hubId"]}, token, method="PATCH")
+        require(receipt.get("fare") is not None, "A seeded receipt must have a persisted fare")
+    data["activeRides"] = [
+        str(UUID(api(base, "/api/rides", kart, token)["id"])) for kart, token in riders
+    ]
 
 
 def booking_invariants(compose, baseline):
@@ -263,7 +282,7 @@ def stage_sources(stage):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("all", *SUITES))
+    parser.add_argument("suite", choices=("all", "trip-activity", *SUITES))
     parser.add_argument("--output", type=Path, required=True, help="New directory for sanitized JSON")
     args = parser.parse_args()
     args.output.mkdir(parents=True)
@@ -310,7 +329,12 @@ def main():
                         if suite == "return-contention":
                             compose.check_identity()
                             return_fixture(compose, base, data)
+                        if suite == "trip-activity":
+                            trip_activity_fixture(compose, base, data)
                         summary = k6(compose, stage, suite, data)
+                        if suite == "trip-activity":
+                            summary["application_revision"] = subprocess.check_output(
+                                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
                         summary["passed"] = summary["k6_exit_code"] == 0
                         if suite.endswith("-contention"):
                             if suite == "booking-contention":

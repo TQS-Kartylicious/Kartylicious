@@ -284,14 +284,14 @@ class BookingPersistenceIT {
     assertThatCount("bookings", 0);
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-43"})
   @Test
   void failedDepositAuthorizationDoesNotCreateAReservation() throws Exception {
     doReturn(false).when(paymentPort).authorizeSecurityDeposit(any(), any());
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Security deposit authorization failed."));
+        .andExpect(jsonPath("$.message").value("Update your payment method"));
 
     assertThatCount("bookings", 0);
     assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
@@ -359,7 +359,7 @@ class BookingPersistenceIT {
   }
 
   @Test
-  @Requirement("KARTY-40")
+  @Requirement({"KARTY-40", "KARTY-43"})
   void cancelsCurrentReservationAndReleasesItsKartAndBookingDepositOnlyOnce() throws Exception {
     var bookingId = createReservation();
     makeReservationCurrent(bookingId);
@@ -379,6 +379,8 @@ class BookingPersistenceIT {
     verify(paymentPort).authorizeSecurityDeposit(FIRST_USER_ID, bookingId);
     verify(paymentPort).authorizeSecurityDeposit(any(), any());
     verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
+    assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
+    assertThatCount("payment_settlements", 0);
     mockMvc
         .perform(get("/api/bookings/active").header("Authorization", endUserBearer(FIRST_USER_ID)))
         .andExpect(status().isOk())
@@ -398,7 +400,7 @@ class BookingPersistenceIT {
   }
 
   @Test
-  @Requirement("KARTY-40")
+  @Requirement({"KARTY-40", "KARTY-43"})
   void rejectsCancellationAfterTheReservedRideStarts() throws Exception {
     var bookingId = createReservation();
     makeReservationCurrent(bookingId);
@@ -410,6 +412,7 @@ class BookingPersistenceIT {
         .isEqualTo(BookingStatus.COMPLETED);
     assertKartStatus("IN_USE");
     verify(paymentPort, never()).releaseSecurityDeposit(any(), any());
+    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
   }
 
   @Test

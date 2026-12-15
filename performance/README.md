@@ -14,6 +14,13 @@ after image build and initialization. A nonzero exit means at least one
 workload missed its criteria or could not run. The runner still attempts the
 remaining workloads and saves aggregate JSON for completed measurements.
 
+Run the trip activity workload separately to give its 50 riders their own
+completed receipts and active rides:
+
+```sh
+python3 -B performance/run.py trip-activity --output performance/results/trip-activity-reproduction
+```
+
 The runner stages working-tree sources in a temporary directory, ignores the
 repository's `.env` and Docker context overrides, and creates a uniquely named
 project with fresh synthetic credentials and its own PostgreSQL volume on the
@@ -30,7 +37,8 @@ in the temporary directory.
 | --- | --- |
 | Booking | 50 authenticated VUs and 50 dedicated karts across five synthetic hubs. Each VU books a 10-minute future window and cancels successful bookings before reusing that kart. Every twentieth iteration targets an overlapping slot on a separate already reserved kart, producing an expected 409. Each VU pauses 250 ms between iterations. The first 30 seconds are warm-up and the next 60 are measured. The overall and successful POST p95s are both gated at <500 ms. PATCH operations have separate metrics. |
 | Discovery | 50 authenticated VUs rotate through the three original seeded hubs and five synthetic hubs, requesting both list and detail on each iteration and checking the response shape. The warm-up, measurement and pacing match booking. Each endpoint has a separate p95 gate of <300 ms. |
-| HTTP errors | Both 50-VU workloads count HTTP 5xx below 1% independently. The booking peak metric includes POSTs and cleanup PATCHes, excluding expected booking conflicts. Status-less failures, authentication errors, and other unexpected responses fail their workload independently. |
+| Trip activity | 50 authenticated VUs request active reservations, the active ride estimate, trip history and the rider's saved receipt. Each iteration also verifies that another rider's receipt returns the expected 404. All requests in the 90-second run are measured, with 250 ms between iterations. Fixture setup completes one paid ride and starts another per rider through the real API. |
+| HTTP errors | Each 50-VU workload requires a 5xx rate below 1%. The denominator includes all HTTP responses except validated expected rejections. Requests that receive no HTTP response are counted separately and fail the run through the unexpected-response threshold. Trip activity also records unexpected 4xx responses separately. |
 | Booking contention | 20 distinct accounts dispatch one overlapping booking each for a separate eligible kart at a shared timestamp. Require one success, 19 validated conflicts, one persisted active booking, zero overlapping pairs and one new authorization. |
 | Return contention | 20 independent rides started through the normal API with simulated deposit holds. Guarded SQL supplies trusted arrival observations. The two-space destination starts with one kart parked. Each rider submits one return at the shared timestamp. Require one success, 19 validated full-hub conflicts, occupancy equal to capacity, 19 still-active and uncharged rides and exactly one settlement. |
 | Telemetry | The original 11-kart simulator sends its configured 10 readings/s to the existing MQTT broker. A separate MQTT subscriber counts unique topic/timestamp pairs on the broker, and authenticated Actuator timer deltas measure processing. Warm-up is 10 seconds followed by 60 seconds of measurement. The rounded observed publication rate must be 10.0/s. Window edges can differ by one observation because publication and processing are asynchronous. |
