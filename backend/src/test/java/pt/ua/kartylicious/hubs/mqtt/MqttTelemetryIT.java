@@ -38,6 +38,7 @@ import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.observability.TelemetryMetricsState;
 
 @SpringBootTest
 @Testcontainers
@@ -59,6 +60,7 @@ class MqttTelemetryIT {
   @Autowired private BookingService bookingService;
   @Autowired private FaultService faults;
   @Autowired private UserAccountRepository users;
+  @Autowired private TelemetryMetricsState telemetryMetrics;
   private MqttClient publisher;
 
   @DynamicPropertySource
@@ -224,6 +226,84 @@ class MqttTelemetryIT {
     eventually(() -> count("karts where id = 'K-101' "
         + "and telemetry_recorded_at = '" + barrierAt + "'") == 1);
     assertThat(kartSnapshot("K-101")).isEqualTo("35|false|riverside-park|false|AVAILABLE");
+    assertThat(count("fault_reports where kart_id = 'K-101'")).isZero();
+    assertThat(count("maintenance_tickets where kart_id = 'K-101'")).isZero();
+  }
+
+  @Test
+  @Requirement({"KARTY-47", "BR14"})
+  void validReceiptRefreshesFreshnessButHandledStaleTelemetryOnlyUpdatesLag() throws Exception {
+    eventually(
+        () ->
+            telemetryMetrics
+                    .snapshot(
+                        now(),
+                        java.time.Duration.ofSeconds(5),
+                        java.time.Duration.ofSeconds(5))
+                    .lastAppliedReceiptAt()
+                != null);
+    var before =
+        telemetryMetrics
+            .snapshot(now(), java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5))
+            .lastAppliedReceiptAt();
+    var acceptedAt = now().plusMillis(10);
+    Thread.sleep(15);
+    send("K-101", observation(83, "null", true, false, acceptedAt), false);
+
+    eventually(
+        () ->
+            count(
+                    "karts where id = 'K-101' and telemetry_recorded_at = '"
+                        + acceptedAt
+                        + "'")
+                == 1);
+    var afterAccepted =
+        telemetryMetrics.snapshot(
+            now(), java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5));
+    assertThat(afterAccepted.lastAppliedReceiptAt()).isNotNull();
+    assertThat(afterAccepted.lastAppliedReceiptAt()).isAfter(before);
+    var acceptedReceiptAt = afterAccepted.lastAppliedReceiptAt();
+
+    var staleAt = acceptedAt.minusSeconds(7);
+    send("K-101", observation(10, "\"university-gardens\"", false, true, staleAt), false);
+
+    eventually(
+        () ->
+            telemetryMetrics
+                .snapshot(
+                    now(), java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5))
+                .lastProcessingLag()
+                .compareTo(java.time.Duration.ofSeconds(5))
+                > 0);
+
+    var afterStale =
+        telemetryMetrics.snapshot(
+            now(), java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5));
+    assertThat(afterStale.lastAppliedReceiptAt()).isEqualTo(acceptedReceiptAt);
+    assertThat(kartSnapshot("K-101")).isEqualTo("83|true|null|false|AVAILABLE");
+    assertThat(count("fault_reports where kart_id = 'K-101'")).isZero();
+    assertThat(count("maintenance_tickets where kart_id = 'K-101'")).isZero();
+
+    send("K-101", "{\"batteryLevel\":10}", false);
+    send(
+        "K-101",
+        observation(10, "\"university-gardens\"", false, true, acceptedAt),
+        false);
+    eventually(
+        () ->
+            telemetryMetrics
+                    .snapshot(
+                        now(),
+                        java.time.Duration.ofSeconds(5),
+                        java.time.Duration.ofSeconds(5))
+                    .lastProcessingLag()
+                .compareTo(java.time.Duration.ofSeconds(5))
+                < 0);
+    var afterInvalidAndEqual =
+        telemetryMetrics.snapshot(
+            now(), java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5));
+    assertThat(afterInvalidAndEqual.lastAppliedReceiptAt()).isEqualTo(acceptedReceiptAt);
+    assertThat(kartSnapshot("K-101")).isEqualTo("83|true|null|false|AVAILABLE");
     assertThat(count("fault_reports where kart_id = 'K-101'")).isZero();
     assertThat(count("maintenance_tickets where kart_id = 'K-101'")).isZero();
   }

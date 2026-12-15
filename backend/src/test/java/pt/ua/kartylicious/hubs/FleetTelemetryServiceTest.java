@@ -1,5 +1,6 @@
 package pt.ua.kartylicious.hubs;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -43,10 +44,15 @@ class FleetTelemetryServiceTest {
         new Kart("K-101", "Kart", 19, KartStatus.LOW_BATTERY, true, false)));
     when(bookings.hasUnexpiredReservation("K-101", NOW)).thenReturn(true);
     var time = NOW.minusSeconds(1);
+    when(hubs.recordTelemetry(any(TelemetryObservation.class), eq(true)))
+        .thenReturn(new TelemetryRecordResult(true, false));
 
-    service.ingest(new TelemetryObservation("K-101", null, 20, true, false, time.plusNanos(999)));
+    var result =
+        service.ingest(
+            new TelemetryObservation("K-101", null, 20, true, false, time.plusNanos(999)));
 
     verify(hubs).recordTelemetry(new TelemetryObservation("K-101", null, 20, true, false, time), true);
+    assertThat(result).isEqualTo(new TelemetryRecordResult(true, false));
     verifyNoInteractions(faults);
   }
 
@@ -68,7 +74,8 @@ class FleetTelemetryServiceTest {
     when(hubs.hubExists("riverside-park")).thenReturn(true);
     when(hubs.lockKartById("K-53")).thenReturn(Optional.of(
         new Kart("K-53", "Kart", 84, KartStatus.AVAILABLE, true, false)));
-    when(hubs.recordTelemetry(observation, false)).thenReturn(true);
+    when(hubs.recordTelemetry(observation, false))
+        .thenReturn(new TelemetryRecordResult(true, true));
 
     service.ingest(observation);
 
@@ -81,12 +88,29 @@ class FleetTelemetryServiceTest {
   void doesNotOpenCriticalWorkWhenTheObservationDoesNotCreateANewFault() {
     when(hubs.lockKartById("K-53")).thenReturn(Optional.of(
         new Kart("K-53", "Kart", 55, KartStatus.AVAILABLE, true, false)));
-    when(hubs.recordTelemetry(any(TelemetryObservation.class), eq(false))).thenReturn(false);
+    when(hubs.recordTelemetry(any(TelemetryObservation.class), eq(false)))
+        .thenReturn(new TelemetryRecordResult(true, false));
 
     service.ingest(
         new TelemetryObservation("K-53", null, 56, true, true, NOW.minusSeconds(1)));
 
     verify(hubs).recordTelemetry(any(TelemetryObservation.class), eq(false));
+    verifyNoInteractions(faults);
+  }
+
+  @Test
+  @Requirement({"KARTY-47", "BR14"})
+  void reportsAHandledStaleObservationAsNotAppliedWithoutOpeningFaultWork() {
+    var stale =
+        new TelemetryObservation("K-53", null, 56, true, true, NOW.minusSeconds(1));
+    when(hubs.lockKartById("K-53"))
+        .thenReturn(Optional.of(new Kart("K-53", "Kart", 55, KartStatus.AVAILABLE, true, false)));
+    when(hubs.recordTelemetry(stale, false))
+        .thenReturn(TelemetryRecordResult.notApplied());
+
+    var result = service.ingest(stale);
+
+    assertThat(result).isEqualTo(TelemetryRecordResult.notApplied());
     verifyNoInteractions(faults);
   }
 

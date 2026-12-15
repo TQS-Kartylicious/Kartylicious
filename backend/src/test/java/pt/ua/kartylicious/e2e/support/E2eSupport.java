@@ -10,6 +10,12 @@ public final class E2eSupport {
     return removeTrailingSlashes(value);
   }
 
+  public static String backendUrl() {
+    var configured = System.getProperty("e2e.backendUrl", System.getenv("E2E_BACKEND_URL"));
+    var value = configured == null || configured.isBlank() ? "http://localhost:8080" : configured;
+    return removeTrailingSlashes(value);
+  }
+
   public static String mqttUrl() {
     var configured = System.getProperty("e2e.mqttUrl", System.getenv("E2E_MQTT_URL"));
     return configured == null || configured.isBlank() ? "tcp://localhost:1883" : configured;

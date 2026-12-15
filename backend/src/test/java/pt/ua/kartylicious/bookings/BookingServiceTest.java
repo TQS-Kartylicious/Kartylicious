@@ -1,15 +1,5 @@
 package pt.ua.kartylicious.bookings;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -17,18 +7,31 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import static org.mockito.ArgumentMatchers.any;
 import org.mockito.Mock;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -53,12 +56,18 @@ class BookingServiceTest {
 
   @Mock private ReservationLifecycleService reservationLifecycleService;
 
+  @Mock private MunicipalRulesService municipalRulesService;
+
+  private MunicipalRulesProperties municipalRules;
+
   private BookingService bookingService;
 
   @BeforeEach
   void setUp() {
-    var municipalRules = new MunicipalRulesProperties();
-    municipalRules.setMaximumReservationDurationMinutes(60);
+    municipalRules = new MunicipalRulesProperties();
+    lenient()
+        .when(municipalRulesService.maximumReservationDurationMinutes())
+        .thenReturn(60L);
     bookingService =
         new BookingService(
             new FareCalculator(municipalRules),
@@ -67,14 +76,16 @@ class BookingServiceTest {
             paymentPort,
             userAccountRepository,
             reservationLifecycleService,
-            municipalRules,
+            municipalRulesService,
             Clock.fixed(NOW, ZoneOffset.UTC));
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     lenient()
         .when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of());
     lenient().when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
-    lenient().when(hubRepository.reserveKart(HUB_ID, KART_ID)).thenReturn(true);
+    lenient()
+        .when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.RESERVED);
     lenient()
         .when(userAccountRepository.lockById(any()))
         .thenAnswer(
@@ -127,14 +138,14 @@ class BookingServiceTest {
     verify(bookingRepository).save(any(Booking.class));
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void rejectsAReservationLongerThanTheMaximumDuration() {
     var request = requestAt(10, 71);
 
     assertThatThrownBy(() -> bookingService.book(request, FIRST_USER))
         .isInstanceOf(BookingValidationException.class)
-        .hasMessage("Maximum permitted rental duration: 60");
+        .hasMessage("Maximum permitted rental duration: 60 minutes");
 
     verify(bookingRepository, never()).save(any(Booking.class));
     verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
@@ -173,17 +184,34 @@ class BookingServiceTest {
               savedBookings.add(booking);
               return booking;
             });
-    when(hubRepository.reserveKart(HUB_ID, KART_ID)).thenReturn(true, false);
+    when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.RESERVED, KartReservationResult.IN_USE);
 
     bookingService.book(requestAt(10, 20), FIRST_USER);
 
     assertThatThrownBy(() -> bookingService.book(requestAt(15, 25), SECOND_USER))
-        .isInstanceOf(KartUnavailableException.class)
-        .hasMessage("The kart is no longer available.");
+        .isInstanceOfSatisfying(
+            KartUnavailableException.class,
+            exception -> {
+              assertThat(exception).hasMessage("The kart is no longer available.");
+              assertThat(exception.expectedContention()).isTrue();
+            });
 
     assertThat(savedBookings).hasSize(1);
     assertThat(savedBookings.getFirst().userId()).isEqualTo(FIRST_USER);
     verify(bookingRepository).save(any(Booking.class));
+  }
+
+  @Requirement({"KARTY-47", "BR12"})
+  @Test
+  void marksAnInUseReservationRaceAsExpectedContention() {
+    when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(KartReservationResult.IN_USE);
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOfSatisfying(
+            KartUnavailableException.class,
+            exception -> assertThat(exception.expectedContention()).isTrue());
   }
 
   @Requirement("KARTY-36")
@@ -286,25 +314,14 @@ class BookingServiceTest {
     verify(paymentPort).authorizeSecurityDeposit(any(), any());
   }
 
-  @Requirement("KARTY-36")
+  @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void usesTheConfiguredMaximumDuration() {
-    var municipalRules = new MunicipalRulesProperties();
-    municipalRules.setMaximumReservationDurationMinutes(30);
-    bookingService =
-        new BookingService(
-            new FareCalculator(municipalRules),
-            hubRepository,
-            bookingRepository,
-            paymentPort,
-            userAccountRepository,
-            reservationLifecycleService,
-            municipalRules,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+    when(municipalRulesService.maximumReservationDurationMinutes()).thenReturn(30L);
 
     assertThatThrownBy(() -> bookingService.book(requestAt(10, 41), FIRST_USER))
         .isInstanceOf(BookingValidationException.class)
-        .hasMessage("Maximum permitted rental duration: 30");
+        .hasMessage("Maximum permitted rental duration: 30 minutes");
   }
 
   private void assertUnavailable() {
