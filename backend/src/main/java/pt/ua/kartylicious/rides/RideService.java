@@ -1,7 +1,5 @@
 package pt.ua.kartylicious.rides;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,6 +23,7 @@ import pt.ua.kartylicious.rides.port.RideRepository;
 public class RideService {
   private static final int MINIMUM_BATTERY_LEVEL = 20;
 
+  private final FareCalculator fareCalculator;
   private final HubRepository hubRepository;
   private final ReservationLifecycleService reservationLifecycleService;
   private final RideRepository rideRepository;
@@ -35,6 +34,7 @@ public class RideService {
   private final Clock clock;
 
   public RideService(
+      FareCalculator fareCalculator,
       HubRepository hubRepository,
       ReservationLifecycleService reservationLifecycleService,
       RideRepository rideRepository,
@@ -43,6 +43,7 @@ public class RideService {
       TelemetryPort telemetryPort,
       MunicipalRulesProperties municipalRules,
       Clock clock) {
+    this.fareCalculator = fareCalculator;
     this.hubRepository = hubRepository;
     this.reservationLifecycleService = reservationLifecycleService;
     this.rideRepository = rideRepository;
@@ -58,6 +59,20 @@ public class RideService {
     return rideRepository.findActiveByUser(userId).stream()
         .findFirst()
         .map(ride -> toResponse(ride, null));
+  }
+
+  @Transactional(readOnly = true)
+  public RideReceiptResponse receipt(UUID rideId, UUID userId) {
+    return rideRepository.findCompletedByIdAndUser(rideId, userId)
+        .map(RideReceiptResponse::from)
+        .orElseThrow(RideNotFoundException::new);
+  }
+
+  @Transactional(readOnly = true)
+  public List<RideReceiptResponse> history(UUID userId) {
+    return rideRepository.findCompletedByUser(userId).stream()
+        .map(RideReceiptResponse::from)
+        .toList();
   }
 
   // This rejection happens before starting a kart or authorizing a deposit.
@@ -117,7 +132,7 @@ public class RideService {
         ? paymentPort.authorizeSecurityDeposit(userId, authorizationId)
         : paymentPort.hasAuthorizedDeposit(userId, authorizationId);
     if (!authorized) {
-      throw new RideDepositAuthorizationException();
+      throw new RideDepositAuthorizationException(validReservation == null);
     }
     var ride =
         new Ride(
@@ -175,7 +190,11 @@ public class RideService {
     if (endedAt.isBefore(ride.startedAt())) {
       throw new RideValidationException("Ride end time cannot precede its start time.");
     }
-    var finalCharge = calculateFinalCharge(ride.startedAt(), endedAt);
+    if (ride.paymentAuthorizationId() == null) {
+      throw new FinalPaymentException();
+    }
+    var fare = calculateFare(ride, endedAt).orElseThrow(RideCompletionException::new);
+    var finalCharge = fare.total();
     var returnedStatus =
         returnedStatus(
             kart.active(), telemetry.batteryLevel(), kart.criticalFault() || telemetry.criticalFault());
@@ -186,9 +205,6 @@ public class RideService {
       returnedStatus = KartStatus.RESERVED;
     }
 
-    if (ride.paymentAuthorizationId() == null) {
-      throw new FinalPaymentException();
-    }
     if (!telemetryPort.lockVehicle(ride.kartId())) {
       throw new VehicleLockException();
     }
@@ -211,7 +227,8 @@ public class RideService {
             request.hubId(),
             finalCharge,
             ride.paymentAuthorizationId(),
-            RideStatus.COMPLETED);
+            RideStatus.COMPLETED,
+            fare);
     rideRepository.save(completedRide);
     return new RideCompletionResponse(
         ride.id(),
@@ -220,7 +237,8 @@ public class RideService {
         RideStatus.COMPLETED.name(),
         returnedStatus.name(),
         finalCharge,
-        "Ride completed.");
+        "Ride completed.",
+        fare);
   }
 
   private Kart findKart(String hubId, String kartId) {
@@ -245,21 +263,20 @@ public class RideService {
     return status == KartStatus.AVAILABLE || status == KartStatus.RESERVED;
   }
 
-  private BigDecimal calculateFinalCharge(Instant startedAt, Instant endedAt) {
-    var duration = Duration.between(startedAt, endedAt);
-    var elapsedMinutes =
-        BigDecimal.valueOf(duration.toMillis())
-            .divide(BigDecimal.valueOf(60_000), 8, RoundingMode.HALF_UP);
-    var charge =
-        municipalRules
-            .getBaseFare()
-            .add(municipalRules.getPerMinuteRate().multiply(elapsedMinutes));
-    if (duration.compareTo(
-            Duration.ofMinutes(municipalRules.getMaximumRideDurationMinutes()))
-        > 0) {
-      charge = charge.add(municipalRules.getOvertimeFee());
+  private Optional<RideFare> calculateFare(Ride ride, Instant chargeTime) {
+    var duration = Duration.between(ride.startedAt(), chargeTime);
+    var authorizationId = ride.paymentAuthorizationId();
+    if (authorizationId == null || duration.isNegative()) {
+      return Optional.empty();
     }
-    return charge.setScale(2, RoundingMode.HALF_UP);
+    // Immediate rides authorize their own ID. Reserved rides use the booking's authorization.
+    if (ride.id().equals(authorizationId)) {
+      var overtime =
+          duration.compareTo(Duration.ofMinutes(municipalRules.getMaximumRideDurationMinutes())) > 0;
+      return Optional.of(fareCalculator.calculate(duration, overtime));
+    }
+    return reservationLifecycleService.completedReservationEnd(authorizationId, ride.userId())
+        .map(reservationEnd -> fareCalculator.calculate(duration, chargeTime.isAfter(reservationEnd)));
   }
 
   private KartStatus returnedStatus(
@@ -277,6 +294,7 @@ public class RideService {
 
   private RideResponse toResponse(Ride ride, String message) {
     return new RideResponse(
-        ride.id(), ride.hubId(), ride.kartId(), ride.startedAt(), ride.status().name(), message);
+        ride.id(), ride.hubId(), ride.kartId(), ride.startedAt(), ride.status().name(), message,
+        calculateFare(ride, clock.instant()).map(RideFare::total).orElse(null));
   }
 }

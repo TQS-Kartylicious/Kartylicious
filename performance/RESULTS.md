@@ -51,3 +51,70 @@ of SLO3 use the [fresh 50-user rerun](results/2026-11-26-booking-recheck/booking
 ```sh
 python3 -B performance/run.py booking --output performance/results/booking-reproduction
 ```
+
+## KARTY-567 trip activity, 12 December 2026
+
+The workload ran against application revision `c5404bb4fb19a74c3637dcc6878b0283e357951b`
+on an Ubuntu 26.04.1 host with 16 logical CPUs. The disposable Compose stack
+used Docker Engine 29.1.3, Compose 2.40.3, Java 21, PostgreSQL 16, Mosquitto 2
+and k6 1.5.0. Fifty authenticated synthetic riders ran for 90 seconds
+(90.20 seconds including request completion).
+
+| Measurement | Result |
+| --- | ---: |
+| Total requests | 87,810 |
+| Successful responses | 70,248 |
+| Expected cross-user receipt rejections | 17,562 |
+| Unexpected 4xx responses | 0 |
+| HTTP 5xx responses | 0 |
+| Network failures or timeouts | 0 |
+| Eligible HTTP responses | 70,248 |
+| SLO3 threshold | **PASS** (0.00% vs. <1%) |
+
+This run covers active reservations, active ride estimates, completed trip history
+and owner-scoped receipts. Ride starts and fare capture used the real API during
+fixture preparation. The 50-user result covers the measured read workload.
+The November evidence above covers its separately measured booking, cancellation
+and discovery workloads.
+
+[Aggregate k6 evidence](results/2026-12-12-trip-activity/trip-activity.json)
+## KARTY-570 — Integrated SLO6 verification, 15 December 2026
+
+Following the integration of KARTY-46 into main, SLO6 verification was repeated against the integrated application in an isolated Docker Compose environment.
+
+### Backend availability
+
+| Measurement | Result |
+| --- | ---: |
+| Observation window | 60 seconds |
+| Successful health probes | 60/60 |
+| Observed availability | 100% |
+| Required availability | ≥99.5% |
+| Mean response latency | 4.43 ms |
+| p95 response latency | 5.05 ms |
+| Maximum response latency | 6.64 ms |
+| HTTP 5xx responses | 0 |
+| Network failures | 0 |
+| Probe overruns | 0 |
+| Local availability result | PASS |
+
+[Aggregate health evidence](results/2026-12-15-integrated-health-recheck/health.json)
+
+### BR15 fleet availability compliance
+
+The fleet availability evaluator introduced by KARTY-46 was verified against the integrated application.
+
+| Test suite | Tests passed | Failures |
+| --- | ---: | ---: |
+| MunicipalBusinessKpiServiceTest | 14 | 0 |
+| MunicipalBusinessKpiPersistenceIT | 10 | 0 |
+| MunicipalSlaConfigurationIT | 1 | 0 |
+| Total | 25 | 0 |
+
+The tests validate fleet availability calculation, configurable SLA thresholds, boundary conditions, rounding behaviour, empty fleet handling and configuration persistence.
+
+### Conclusion
+
+The local backend availability threshold and BR15 evaluation tests passed. Availability across remote deployment windows remains unverified because no deployment monitoring history was available for this verification.
+
+Overall SLO6 status: PARTIAL — local availability and BR15 evaluation verified; remote deployment availability not verified.

@@ -3,6 +3,7 @@ package pt.ua.kartylicious.bookings;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,14 @@ public class ReservationLifecycleService {
 
   public void complete(Booking booking) {
     bookingRepository.save(withStatus(booking, BookingStatus.COMPLETED));
+  }
+
+  @Transactional(readOnly = true)
+  public Optional<Instant> completedReservationEnd(UUID bookingId, UUID userId) {
+    return bookingRepository.findById(bookingId)
+        .filter(booking -> booking.userId().equals(userId))
+        .filter(booking -> booking.status() == BookingStatus.COMPLETED)
+        .map(Booking::endsAt);
   }
 
   @Transactional

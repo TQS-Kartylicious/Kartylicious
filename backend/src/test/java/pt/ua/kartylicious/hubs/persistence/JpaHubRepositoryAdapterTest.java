@@ -16,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 
 @ExtendWith(MockitoExtension.class)
@@ -80,5 +81,25 @@ class JpaHubRepositoryAdapterTest {
         .thenReturn(org.mockito.Mockito.mock(JpaKartEntity.class));
     assertThat(adapter.kartExists("kart-1")).isTrue();
     verify(entities, times(2)).find(JpaKartEntity.class, "kart-1");
+  }
+
+  @Test
+  @Requirement({"KARTY-47", "BR12", "BR14"})
+  void differentiatesAnInUseRaceFromLowBatteryIneligibilityWhenReserving() {
+    var inUse =
+        new JpaKartEntity(
+            new Kart("kart-1", "Blue kart", 80, KartStatus.IN_USE, true, false), null);
+    when(repository.lockKart("hub-1", "kart-1")).thenReturn(java.util.Optional.of(inUse));
+
+    assertThat(adapter.reserveKart("hub-1", "kart-1"))
+        .isEqualTo(KartReservationResult.IN_USE);
+
+    var lowBattery =
+        new JpaKartEntity(
+            new Kart("kart-1", "Blue kart", 19, KartStatus.LOW_BATTERY, true, false), null);
+    when(repository.lockKart("hub-1", "kart-1")).thenReturn(java.util.Optional.of(lowBattery));
+
+    assertThat(adapter.reserveKart("hub-1", "kart-1"))
+        .isEqualTo(KartReservationResult.UNAVAILABLE);
   }
 }

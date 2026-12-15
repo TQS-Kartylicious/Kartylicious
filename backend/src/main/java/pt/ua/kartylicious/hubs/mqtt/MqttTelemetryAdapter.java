@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 import pt.ua.kartylicious.hubs.FleetTelemetryService;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.observability.TelemetryMetricsState;
 import pt.ua.kartylicious.hubs.UnknownKartTelemetryException;
 import pt.ua.kartylicious.hubs.VehicleLockCommand;
 import tools.jackson.databind.json.JsonMapper;
@@ -41,6 +42,7 @@ public class MqttTelemetryAdapter {
   private final JsonMapper json;
   private final Clock clock;
   private final Timer lag;
+  private final TelemetryMetricsState telemetryMetrics;
   private volatile boolean ready;
 
   public MqttTelemetryAdapter(
@@ -48,12 +50,14 @@ public class MqttTelemetryAdapter {
       FleetTelemetryService telemetry,
       JsonMapper json,
       MeterRegistry meters,
-      Clock clock) throws MqttException {
+      Clock clock,
+      TelemetryMetricsState telemetryMetrics) throws MqttException {
     this.client = new MqttAsyncClient(url, "kartylicious-" + UUID.randomUUID(), new MemoryPersistence());
     this.telemetry = telemetry;
     this.json = json;
     this.clock = clock;
     this.lag = meters.timer("fleet.telemetry.processing.lag");
+    this.telemetryMetrics = telemetryMetrics;
   }
 
   @EventListener(ApplicationReadyEvent.class)
@@ -85,10 +89,16 @@ public class MqttTelemetryAdapter {
   }
 
   void receive(String topic, byte[] payload) {
+    var receivedAt = clock.instant();
     try {
       var observation = parse(topic, payload);
-      telemetry.ingest(observation);
-      lag.record(Duration.between(observation.recordedAt(), clock.instant()));
+      var result = telemetry.ingest(observation);
+      var processingLag = Duration.between(observation.recordedAt(), clock.instant());
+      lag.record(processingLag);
+      telemetryMetrics.recordProcessingLag(processingLag);
+      if (result.readingApplied()) {
+        telemetryMetrics.recordAppliedReceipt(receivedAt);
+      }
     } catch (UnknownKartTelemetryException exception) {
       LOGGER.warn("Rejected fleet telemetry for unknown mini-kart {}", exception.kartId());
     } catch (IllegalArgumentException | tools.jackson.core.JacksonException

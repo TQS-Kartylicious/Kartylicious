@@ -11,30 +11,35 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
-import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.rides.FareCalculator;
 
 @Service
 public class BookingService {
+  private final FareCalculator fareCalculator;
   private final HubRepository hubRepository;
   private final BookingRepository bookingRepository;
   private final PaymentPort paymentPort;
   private final UserAccountRepository userAccountRepository;
   private final ReservationLifecycleService reservationLifecycleService;
-  private final MunicipalRulesProperties municipalRules;
+  private final MunicipalRulesService municipalRules;
   private final Clock clock;
 
   public BookingService(
+      FareCalculator fareCalculator,
       HubRepository hubRepository,
       BookingRepository bookingRepository,
       PaymentPort paymentPort,
       UserAccountRepository userAccountRepository,
       ReservationLifecycleService reservationLifecycleService,
-      MunicipalRulesProperties municipalRules,
+      MunicipalRulesService municipalRules,
       Clock clock) {
+    this.fareCalculator = fareCalculator;
     this.hubRepository = hubRepository;
     this.bookingRepository = bookingRepository;
     this.paymentPort = paymentPort;
@@ -69,9 +74,13 @@ public class BookingService {
     }
     if (Stream.concat(activeBookings.stream(), elsewhere.stream())
         .anyMatch(existing -> overlaps(existing, startsAt, endsAt))) {
-      throw new KartUnavailableException();
+      throw new KartUnavailableException(true);
     }
-    if (!hubRepository.reserveKart(request.hubId(), request.kartId())) {
+    var reservationResult = hubRepository.reserveKart(request.hubId(), request.kartId());
+    if (reservationResult == KartReservationResult.IN_USE) {
+      throw new KartUnavailableException(true);
+    }
+    if (reservationResult != KartReservationResult.RESERVED) {
       throw new KartUnavailableException();
     }
 
@@ -110,11 +119,11 @@ public class BookingService {
     if (!startsAt.isAfter(clock.instant())) {
       throw new BookingValidationException("Booking start time must be in the future.");
     }
-    var maximumDurationMinutes = municipalRules.getMaximumReservationDurationMinutes();
+    var maximumDurationMinutes = municipalRules.maximumReservationDurationMinutes();
     var duration = Duration.between(startsAt, endsAt);
     if (duration.compareTo(Duration.ofMinutes(maximumDurationMinutes)) > 0) {
       throw new BookingValidationException(
-          "Maximum permitted rental duration: " + maximumDurationMinutes);
+          "Maximum permitted rental duration: " + maximumDurationMinutes + " minutes");
     }
   }
 
@@ -145,6 +154,9 @@ public class BookingService {
   }
 
   private BookingResponse toResponse(Booking booking, String message) {
+    var projectedCharge = booking.status() == BookingStatus.ACTIVE
+        ? fareCalculator.projectedCharge(Duration.between(booking.startsAt(), booking.endsAt()))
+        : null;
     return new BookingResponse(
         booking.id(),
         booking.hubId(),
@@ -152,6 +164,7 @@ public class BookingService {
         booking.startsAt(),
         booking.endsAt(),
         booking.status().name(),
-        message);
+        message,
+        projectedCharge);
   }
 }
