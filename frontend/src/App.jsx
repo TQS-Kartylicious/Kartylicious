@@ -5,7 +5,7 @@ import DashboardPage from './components/DashboardPage.jsx'
 import LoginPage from './components/LoginPage.jsx'
 import ProtectedRoute, { AdminRoute } from './components/ProtectedRoute.jsx'
 import RegistrationPage from './components/RegistrationPage.jsx'
-import { navigate } from './navigation.js'
+import { navigate, replacePath } from './navigation.js'
 import './App.css'
 
 function App() {
@@ -26,6 +26,12 @@ function AppRoutes() {
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
+
+  useEffect(() => {
+    if (pathname === '/' && !token) {
+      replacePath('/register')
+    }
+  }, [pathname, token])
 
   function showDashboard(username) {
     setRegisteredUsername(username)
