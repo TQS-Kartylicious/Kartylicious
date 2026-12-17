@@ -1800,7 +1800,7 @@
   margin-top: 1.75rem;
 }
 
-.municipal-rules__hubs > h4 {
+.municipal-rules__hubs > h3 {
   margin: 0;
   color: var(--color-ink);
   font-family: var(--font-display);
