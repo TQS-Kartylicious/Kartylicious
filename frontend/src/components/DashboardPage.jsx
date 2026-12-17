@@ -4,6 +4,9 @@ import Brand from './Brand.jsx'
 import HubDirectoryPage from './HubDirectoryPage.jsx'
 import OperatorFleetManagement from './OperatorFleetManagement.jsx'
 import OperatorMaintenance from './OperatorMaintenance.jsx'
+import MunicipalBusinessKpis from './MunicipalBusinessKpis.jsx'
+import MunicipalTechnicalMetrics from './MunicipalTechnicalMetrics.jsx'
+import MunicipalRulesPage from './MunicipalRulesPage.jsx'
 
 const ROLE_LABELS = {
   END_USER: 'End User',
@@ -87,6 +90,12 @@ function DashboardPage({ username }) {
                 <OperatorFleetManagement />
                 <OperatorMaintenance />
               </div>
+            ) : user?.role === 'MUNICIPAL_WORKER' ? (
+              <>
+                <MunicipalBusinessKpis />
+                <MunicipalTechnicalMetrics />
+                <MunicipalRulesPage />
+              </>
             ) : (
               !user?.role || user.role === 'ADMIN' ? null : (
                 <section className="panel" aria-labelledby="municipal-panel-title">

@@ -22,6 +22,9 @@ interface SpringDataHubRepository extends JpaRepository<JpaHubEntity, String> {
   @Query("select k from JpaKartEntity k where k.status = :status")
   List<JpaKartEntity> findKartsByStatus(@Param("status") KartStatus status);
 
+  @Query("select k from JpaKartEntity k where k.status <> :status")
+  List<JpaKartEntity> findKartsExcludingStatus(@Param("status") KartStatus status);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select h from JpaHubEntity h where h.id = :hubId")
   Optional<JpaHubEntity> lockHub(@Param("hubId") String hubId);

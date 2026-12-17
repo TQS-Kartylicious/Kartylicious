@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.TelemetryRecordResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
 
@@ -118,9 +119,9 @@ class JpaKartEntity {
     return status == KartStatus.AVAILABLE;
   }
 
-  boolean applyTelemetry(TelemetryObservation reading, boolean hasReservation) {
+  TelemetryRecordResult applyTelemetry(TelemetryObservation reading, boolean hasReservation) {
     if (telemetryRecordedAt != null && !reading.recordedAt().isAfter(telemetryRecordedAt)) {
-      return false;
+      return TelemetryRecordResult.notApplied();
     }
     telemetryHubId = reading.hubId();
     telemetryRecordedAt = reading.recordedAt();
@@ -137,7 +138,7 @@ class JpaKartEntity {
         status = hasReservation ? KartStatus.RESERVED : KartStatus.AVAILABLE;
       }
     }
-    return newFault;
+    return new TelemetryRecordResult(true, newFault);
   }
 
   void reconcileReservation(boolean hasReservation) {

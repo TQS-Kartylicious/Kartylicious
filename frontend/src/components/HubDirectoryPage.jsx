@@ -3,7 +3,9 @@ import { cancelBooking, createBooking, getActiveBookings } from '../api/bookings
 import { getHub, getHubs } from '../api/hubsApi.js'
 import { endRide, getActiveRide, startRide } from '../api/ridesApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
+import FareBreakdown, { formatCharge } from './FareBreakdown.jsx'
 import FaultReportForm from './FaultReportForm.jsx'
+import TripHistory from './TripHistory.jsx'
 
 function currentDateTimeLocal() {
   const now = new Date()
@@ -41,6 +43,29 @@ function HubDirectoryPage() {
   const [isEndingRide, setIsEndingRide] = useState(false)
   const [endHubId, setEndHubId] = useState('')
   const [completedRide, setCompletedRide] = useState(null)
+  const [lastCompletedRideId, setLastCompletedRideId] = useState(null)
+  const [isRefreshingEstimate, setIsRefreshingEstimate] = useState(false)
+
+  function hubName(id) {
+    return hubs.find((item) => item.id === id)?.name || id || 'Hub unavailable'
+  }
+
+  async function refreshEstimate() {
+    setIsRefreshingEstimate(true)
+    setRideError('')
+    try {
+      const currentRide = await getActiveRide(token)
+      if (currentRide?.id !== ride.id) {
+        setRideError('The estimate is unavailable. Reload to see your current ride.')
+        return
+      }
+      setRide((current) => current?.id === currentRide.id ? currentRide : current)
+    } catch (failure) {
+      setRideError(failure.message)
+    } finally {
+      setIsRefreshingEstimate(false)
+    }
+  }
 
   async function refreshActiveBookings() {
     const result = await getActiveBookings(token)
@@ -80,6 +105,7 @@ function HubDirectoryPage() {
     try {
       const result = await endRide(ride.id, { hubId: endHubId }, token)
       setCompletedRide(result)
+      setLastCompletedRideId(result.id)
       setRide(null)
       setEndHubId('')
       await refreshRentalData()
@@ -266,6 +292,22 @@ function HubDirectoryPage() {
             <p className="eyebrow">RIDE IN PROGRESS</p>
             <h3 id="active-ride-title">{ride.kartId} is on the move</h3>
             <RideTimer startedAt={ride.startedAt} />
+            <div className="active-trip__details">
+              <span>Pickup hub {hubName(ride.hubId)}</span>
+              <span>
+                {ride.estimatedCharge == null
+                  ? 'Current estimate unavailable'
+                  : `Estimated current cost ${formatCharge(ride.estimatedCharge)}`}
+              </span>
+              <button
+                className="btn btn--ghost btn--sm"
+                disabled={isRefreshingEstimate || isEndingRide}
+                onClick={refreshEstimate}
+                type="button"
+              >
+                {isRefreshingEstimate ? 'Refreshing…' : 'Refresh estimate'}
+              </button>
+            </div>
           </div>
           <div className="ride-card__actions">
             <label className="field">
@@ -296,9 +338,12 @@ function HubDirectoryPage() {
           <div className="ride-card__info">
             <p className="eyebrow">RIDE COMPLETED</p>
             <h3>{completedRide.message || 'Ride completed'}</h3>
-            <p className="ride-card__charge">
-              Final charge: €{Number(completedRide.finalCharge).toFixed(2)}
-            </p>
+            <div className="ride-receipt">
+              {completedRide.fare && <FareBreakdown fare={completedRide.fare} />}
+              <p className="ride-card__charge">
+                Final charge: {formatCharge(completedRide.finalCharge)}
+              </p>
+            </div>
           </div>
         </section>
       )}
@@ -320,6 +365,12 @@ function HubDirectoryPage() {
               <li className="trip-item" key={booking.id}>
                 <div className="trip-item__main">
                   <span className="trip-item__kart">{booking.kartId}</span>
+                  <span className="trip-item__meta">Pickup hub {hubName(booking.hubId)}</span>
+                  {booking.projectedCharge != null && (
+                    <span className="trip-item__meta">
+                      Projected reservation cost {formatCharge(booking.projectedCharge)}
+                    </span>
+                  )}
                   <span className="pill pill--reserved">
                     {booking.status === 'ACTIVE' ? 'Reserved' : booking.status}
                   </span>
@@ -354,6 +405,8 @@ function HubDirectoryPage() {
           </ul>
         )}
       </section>
+
+      <TripHistory key={token} token={token} hubName={hubName} lastCompletedRideId={lastCompletedRideId} />
 
       {isLoadingHubs ? (
         <p className="screen-loader" role="status">

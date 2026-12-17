@@ -1,0 +1,110 @@
+{
+  "suite": "trip-activity",
+  "duration_ms": 90201.108004,
+  "metrics": {
+    "data_sent": {
+      "count": 44363369,
+      "rate": 491827.3176647973
+    },
+    "vus": {
+      "value": 50,
+      "min": 50,
+      "max": 50
+    },
+    "trip_activity_latency_ms": {
+      "med": 0.861572,
+      "p(95)": 2.04348105,
+      "p(99)": 5.286642040000008,
+      "max": 49.12167,
+      "count": 87810,
+      "avg": 1.1294990612800282,
+      "min": 0.433501
+    },
+    "trip_activity_expected_4xx": {
+      "count": 17562,
+      "rate": 194.69827354250688,
+      "thresholds": {
+        "count>0": {
+          "ok": true
+        }
+      }
+    },
+    "trip_activity_unexpected_4xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "trip_activity_http_5xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "vus_max": {
+      "value": 50,
+      "min": 50,
+      "max": 50
+    },
+    "trip_activity_network_failures": {
+      "rate": 0,
+      "count": 0
+    },
+    "trip_activity_other_unexpected": {
+      "count": 0,
+      "rate": 0
+    },
+    "trip_activity_auth_failures": {
+      "count": 0,
+      "rate": 0
+    },
+    "trip_activity_unexpected": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    },
+    "data_received": {
+      "count": 38342407,
+      "rate": 425076.89593236137
+    },
+    "iteration_duration": {
+      "avg": 256.6795699960709,
+      "min": 253.044791,
+      "med": 255.72185000000002,
+      "p(95)": 260.07661745,
+      "p(99)": 279.1678714899999,
+      "max": 349.484936,
+      "count": 17562
+    },
+    "trip_activity_successes": {
+      "count": 70248,
+      "rate": 778.7930941700275,
+      "thresholds": {
+        "count>0": {
+          "ok": true
+        }
+      }
+    },
+    "trip_activity_requests": {
+      "count": 87810,
+      "rate": 973.4913677125344
+    },
+    "iterations": {
+      "count": 17562,
+      "rate": 194.69827354250688
+    },
+    "trip_activity_http_5xx_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 70248,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    }
+  },
+  "k6_exit_code": 0,
+  "application_revision": "c5404bb4fb19a74c3637dcc6878b0283e357951b",
+  "passed": true
+}

@@ -5,6 +5,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import jakarta.servlet.http.HttpServletRequest;
+import pt.ua.kartylicious.observability.ExpectedBusinessRejection;
 
 @RestControllerAdvice
 public class BookingExceptionHandler {
@@ -16,7 +18,11 @@ public class BookingExceptionHandler {
 
   @ExceptionHandler(KartUnavailableException.class)
   @ResponseStatus(HttpStatus.CONFLICT)
-  public Map<String, String> unavailable(KartUnavailableException exception) {
+  public Map<String, String> unavailable(
+      KartUnavailableException exception, HttpServletRequest request) {
+    if (exception.expectedContention()) {
+      ExpectedBusinessRejection.mark(request);
+    }
     return Map.of("message", exception.getMessage());
   }
 
