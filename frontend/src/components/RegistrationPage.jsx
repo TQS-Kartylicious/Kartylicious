@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthContext.jsx'
-import Brand from './Brand.jsx'
+import Brand, { KartIllustration } from './Brand.jsx'
+import KartRideTransition from './KartRideTransition.jsx'
 
 const EMAIL_IN_USE = 'The email is already in use'
 const USERNAME_IN_USE = 'The username is already in use'
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function RegistrationPage({ onRegistrationSuccess }) {
   const { login } = useAuth()
@@ -11,7 +13,7 @@ function RegistrationPage({ onRegistrationSuccess }) {
   const [fieldErrors, setFieldErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const emailInput = useRef(null)
+  const [pendingUsername, setPendingUsername] = useState('')
 
   function updateField(event) {
     const { name, value } = event.target
@@ -38,7 +40,7 @@ function RegistrationPage({ onRegistrationSuccess }) {
 
     if (!email) {
       errors.email = 'The email is required'
-    } else if (emailInput.current?.validity.typeMismatch) {
+    } else if (!EMAIL_PATTERN.test(email)) {
       errors.email = 'The email format is incorrect'
     } else if (email.length > 254) {
       errors.email = 'The email must be at most 254 characters'
@@ -89,19 +91,21 @@ function RegistrationPage({ onRegistrationSuccess }) {
         } else if (response.status === 409 && responseBody?.message === USERNAME_IN_USE) {
           setFieldErrors({ username: USERNAME_IN_USE })
         } else if (response.status === 400 && responseBody && typeof responseBody === 'object') {
-          const errors = Object.fromEntries(
+          const fieldMap = Object.fromEntries(
             Object.entries(responseBody).filter(
               ([field, message]) =>
                 ['username', 'email', 'password'].includes(field) && typeof message === 'string',
             ),
           )
-          if (Object.keys(errors).length > 0) {
-            setFieldErrors(errors)
+          if (Object.keys(fieldMap).length > 0) {
+            setFieldErrors(fieldMap)
           } else {
             setFormError('Please check your details and try again.')
           }
         } else {
-          setFormError(responseBody?.message || 'We could not create your account. Please try again.')
+          setFormError(
+            responseBody?.message || 'We could not create your account. Please try again.',
+          )
         }
         return
       }
@@ -111,7 +115,7 @@ function RegistrationPage({ onRegistrationSuccess }) {
         setFormError(loginResult.body?.message || 'We could not log you in. Please try again.')
         return
       }
-      onRegistrationSuccess(loginResult.user?.username || values.username.trim())
+      setPendingUsername(loginResult.user?.username || values.username.trim())
     } catch {
       setFormError("We couldn't connect to Kartylicious. Please try again.")
     } finally {
@@ -119,36 +123,42 @@ function RegistrationPage({ onRegistrationSuccess }) {
     }
   }
 
+  const isBusy = isSubmitting || Boolean(pendingUsername)
+
   return (
-    <div className="page-shell">
-      <header className="site-header">
-        <Brand />
-        <span className="header-note">
-          <span className="header-note__dot" aria-hidden="true" />
-          End User registration
-        </span>
-      </header>
+    <>
+      <div className="auth-shell">
+      <aside className="auth-hero">
+        <div className="auth-hero__top">
+          <Brand tone="light" />
+        </div>
+        <div className="auth-hero__body">
+          <p className="eyebrow eyebrow--light">END USER REGISTRATION</p>
+          <h1>A delicious ride, one tap away.</h1>
+          <p className="auth-hero__copy">
+            Join Kartylicious and discover light electric mini-karts ready at municipal
+            hubs around the city.
+          </p>
+          <ul className="auth-hero__points">
+            <li>Find a kart with enough battery for your trip</li>
+            <li>Reserve a time window or start riding right away</li>
+            <li>Return any authorised hub with free space</li>
+          </ul>
+        </div>
+        <KartIllustration />
+      </aside>
 
-      <main className="registration-layout">
-        <section className="editorial-panel" aria-labelledby="editorial-title">
-          <div className="editorial-copy">
-            <h1 id="editorial-title">Kartylicious</h1>
-            <p className="editorial-description">
-              A <em>delicious</em> ride
-            </p>
-          </div>
-        </section>
-
-        <section className="registration-card" aria-labelledby="registration-title">
-          <div className="card-heading">
+      <main className="auth-panel">
+        <section className="auth-card" aria-labelledby="registration-title">
+          <div className="auth-card__heading">
             <p className="eyebrow">01 / YOUR DETAILS</p>
             <h2 id="registration-title">Create your account</h2>
-            <p className="card-intro">Just the essentials. Then you’re ready to roll.</p>
+            <p className="auth-card__intro">Just the essentials. Then you’re ready to roll.</p>
           </div>
 
           <form
-            aria-busy={isSubmitting}
-            className="registration-form"
+            aria-busy={isBusy}
+            className="form-stack"
             noValidate
             onSubmit={handleSubmit}
           >
@@ -181,7 +191,6 @@ function RegistrationPage({ onRegistrationSuccess }) {
                 name="email"
                 onChange={updateField}
                 required
-                ref={emailInput}
                 type="email"
                 aria-describedby={fieldErrors.email ? 'email-error' : undefined}
                 aria-invalid={Boolean(fieldErrors.email)}
@@ -220,39 +229,38 @@ function RegistrationPage({ onRegistrationSuccess }) {
             </div>
 
             {formError && (
-              <p className="form-error" role="alert">
+              <p className="alert alert--error" role="alert">
                 {formError}
               </p>
             )}
 
-            <button className="submit-button" disabled={isSubmitting} type="submit">
-              {isSubmitting ? (
+            <button className="btn btn--primary btn--full" disabled={isBusy} type="submit">
+              {isBusy ? (
                 <>
-                  <span className="button-spinner" aria-hidden="true" />
+                  <span className="spinner spinner--sm" aria-hidden="true" />
                   Creating your account…
                 </>
               ) : (
-                <>
-                  Create account
-                  <span aria-hidden="true">↗</span>
-                </>
+                'Create account'
               )}
             </button>
-            <p className="role-note">
+            <p className="auth-switch">
               Your account will be created with the <strong>End User</strong> role.
             </p>
-            <p className="role-note">
+            <p className="auth-switch">
               Already have an account? <a href="/login">Log in</a>
             </p>
           </form>
         </section>
       </main>
-
-      <footer className="site-footer">
-        <span>KARTYLICIOUS</span>
-        <span>MADE TO MOVE YOU</span>
-      </footer>
     </div>
+    {pendingUsername && (
+      <KartRideTransition
+        message="Account created! Taking you to your dashboard…"
+        onComplete={() => onRegistrationSuccess(pendingUsername)}
+      />
+    )}
+    </>
   )
 }
 
