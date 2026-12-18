@@ -1,5 +1,5 @@
 FROM python:3.13-alpine
-RUN apk upgrade --no-cache sqlite-libs \
+RUN apk upgrade --no-cache \
     && python -m pip install --no-cache-dir paho-mqtt==2.1.0 \
     && python -m pip uninstall --yes pip \
     && rm -f /usr/local/lib/python3.13/ensurepip/_bundled/pip-*.whl
