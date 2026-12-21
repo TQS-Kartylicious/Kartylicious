@@ -114,6 +114,10 @@ class TechnicalMetricsObservationIT {
         .andExpect(
             content()
                 .string(containsString("kartylicious_telemetry_processing_lag_seconds")));
+
+    mockMvc
+        .perform(post("/actuator/prometheus").header("Authorization", "Basic " + credentials))
+        .andExpect(status().isForbidden());
   }
 
   @Test

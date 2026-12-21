@@ -49,7 +49,6 @@ public class SecurityConfiguration {
             .build();
     var userDetailsService = new InMemoryUserDetailsManager(monitoringUser);
     http.securityMatcher("/actuator/prometheus")
-        .csrf(csrf -> csrf.disable())
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .userDetailsService(userDetailsService)
