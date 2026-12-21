@@ -13,6 +13,7 @@ import com.microsoft.playwright.options.AriaRole;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import pt.ua.kartylicious.e2e.support.E2ePaymentSupport;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
 
@@ -35,6 +36,7 @@ public class BookingSteps {
     page().getByLabel("Password").fill(PASSWORD);
     page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Create account")).click();
     page().waitForURL("**/dashboard");
+    E2ePaymentSupport.saveApprovedCard(page());
     PlaywrightAssertions.assertThat(
             page().getByRole(AriaRole.HEADING, new Page.GetByRoleOptions().setName("Active trips")))
         .isVisible();

@@ -131,6 +131,9 @@ def login_accounts(base, count):
             expected=201)
         token = api(base, "/api/auth/login", {"user": email, "password": password})["token"]
         require(isinstance(token, str) and token, "Login did not return a token")
+        api(base, "/api/me/payment-method",
+            {"number": "4242 4242 4242 4242", "expiryMonth": 12, "expiryYear": 2099, "cvc": "123"},
+            token, expected=201)
         tokens.append(token)
     return tokens
 

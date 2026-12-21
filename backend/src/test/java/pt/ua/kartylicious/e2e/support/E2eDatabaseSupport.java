@@ -6,6 +6,18 @@ import java.sql.SQLException;
 import java.util.regex.Pattern;
 
 public final class E2eDatabaseSupport {
+  public static void makeReservationCurrent(String kartId) throws SQLException {
+    try (var connection = openConnection();
+        var statement =
+            connection.prepareStatement(
+                "update bookings set starts_at = current_timestamp - interval '1 minute', "
+                    + "ends_at = current_timestamp + interval '30 minutes' "
+                    + "where kart_id = ? and status = 'ACTIVE'")) {
+      statement.setString(1, kartId);
+      statement.executeUpdate();
+    }
+  }
+
   private static final Pattern FIXTURE_URL =
       Pattern.compile("jdbc:postgresql://(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}/kartylicious_e2e");
 

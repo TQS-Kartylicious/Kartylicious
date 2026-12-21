@@ -3,6 +3,7 @@ package pt.ua.kartylicious.rides;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -28,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.kartylicious.bookings.Booking;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.ReservationLifecycleService;
+import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
@@ -36,6 +39,10 @@ import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetrySnapshot;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
+import pt.ua.kartylicious.payments.PaymentDeclinedException;
+import pt.ua.kartylicious.payments.PaymentMethod;
+import pt.ua.kartylicious.payments.RentalPaymentService;
+import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -56,6 +63,7 @@ class RideServiceTest {
   @Mock private RideRepository rideRepository;
   @Mock private UserAccountRepository userAccountRepository;
   @Mock private PaymentPort paymentPort;
+  @Mock private PaymentMethodRepository methods;
   @Mock private TelemetryPort telemetryPort;
 
   private RideService rideService;
@@ -76,6 +84,7 @@ class RideServiceTest {
             rideRepository,
             userAccountRepository,
             paymentPort,
+            new RentalPaymentService(methods, paymentPort, Clock.fixed(NOW, ZoneOffset.UTC)),
             telemetryPort,
             municipalRules,
             Clock.fixed(NOW, ZoneOffset.UTC));
@@ -95,7 +104,11 @@ class RideServiceTest {
     lenient()
         .when(hubRepository.startKart(HUB_ID, KART_ID, KartStatus.RESERVED))
         .thenReturn(true);
-    lenient().when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
+    var method = new PaymentMethod(UUID.randomUUID(), USER_ID, "tok_saved", "Visa", "4242",
+        12, 2099, 0, NOW, NOW);
+    lenient().when(methods.findByAccountId(USER_ID)).thenReturn(Optional.of(method));
+    lenient().when(paymentPort.authorizeSecurityDeposit(eq(USER_ID), any(), eq("tok_saved")))
+        .thenReturn(DepositAuthorizationOutcome.AUTHORIZED);
     lenient().when(paymentPort.hasAuthorizedDeposit(any(), any())).thenReturn(true);
   }
 
@@ -441,7 +454,8 @@ class RideServiceTest {
   }
 
   @Test
-  @Requirement("KARTY-37")
+  @Requirement({"KARTY-37", "KARTY-42"})
+  @XrayTest(summary = "KARTY-42: Immediate ride authorizes its saved card")
   void startsAnAvailableRideAndStartsTheTripTimer() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
 
@@ -451,12 +465,33 @@ class RideServiceTest {
     assertThat(response.message()).isEqualTo("Ride started.");
     assertThat(response.startedAt()).isNotNull();
     verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.AVAILABLE);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeSecurityDeposit(eq(USER_ID), any(), eq("tok_saved"));
     verify(rideRepository).save(any(Ride.class));
   }
 
   @Test
-  @Requirement("KARTY-37")
+  @Requirement("KARTY-42")
+  @XrayTest(summary = "KARTY-42: Invalid booking hold blocks pickup without reauthorization")
+  void invalidBookingHoldStopsPickupWithoutTryingTheCurrentCard() {
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+    var booking = activeBooking(USER_ID);
+    when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID)).thenReturn(List.of(booking));
+    when(paymentPort.hasAuthorizedDeposit(USER_ID, booking.id())).thenReturn(false);
+
+    var request = new RideRequest(HUB_ID, KART_ID, booking.id());
+    assertThatThrownBy(() -> rideService.start(request, USER_ID))
+        .isInstanceOf(InvalidReservationDepositException.class)
+        .hasMessage("Security deposit authorization failed.");
+    verify(methods, never()).findByAccountId(any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+    verify(hubRepository, never()).startKart(any(), any(), any());
+    verify(rideRepository, never()).save(any());
+    verify(reservationLifecycleService, never()).complete(any());
+  }
+
+  @Test
+  @Requirement({"KARTY-37", "KARTY-42"})
+  @XrayTest(summary = "KARTY-42: Reserved ride uses its original authorization")
   void startsAReservedRideOnlyForTheUserWhoReservedIt() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
     var booking = activeBooking(USER_ID);
@@ -467,7 +502,8 @@ class RideServiceTest {
 
     verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.RESERVED);
     verify(reservationLifecycleService).complete(booking);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(methods, never()).findByAccountId(any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
     var savedRide = ArgumentCaptor.forClass(Ride.class);
     verify(rideRepository).save(savedRide.capture());
     assertThat(savedRide.getValue().paymentAuthorizationId()).isEqualTo(booking.id());
@@ -593,20 +629,23 @@ class RideServiceTest {
   }
 
   @Test
-  @Requirement({"KARTY-37", "KARTY-43"})
+  @Requirement({"KARTY-37", "KARTY-43", "KARTY-42"})
+  @XrayTest(summary = "KARTY-42: Immediate ride decline prevents ride creation")
   void rejectsAnImmediateRideWhenDepositAuthorizationFails() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
+    when(paymentPort.authorizeSecurityDeposit(eq(USER_ID), any(), eq("tok_saved")))
+        .thenReturn(DepositAuthorizationOutcome.DECLINED);
 
     assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
-        .isInstanceOf(RideDepositAuthorizationException.class)
+        .isInstanceOf(PaymentDeclinedException.class)
         .hasMessage("Update your payment method");
 
     verify(rideRepository, never()).save(any());
   }
 
   @Test
-  @Requirement("KARTY-37")
+  @Requirement({"KARTY-37", "KARTY-42"})
+  @XrayTest(summary = "KARTY-42: Failed ride persistence rolls back the deposit")
   void propagatesImmediateRidePersistenceFailureToRollBackTheDeposit() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     doThrow(new IllegalStateException("database unavailable"))
@@ -616,7 +655,7 @@ class RideServiceTest {
     assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
         .isInstanceOf(IllegalStateException.class);
 
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeSecurityDeposit(eq(USER_ID), any(), eq("tok_saved"));
   }
 
   private void givenKart(Kart kart) {
