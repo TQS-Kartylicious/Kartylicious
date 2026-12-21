@@ -1,0 +1,109 @@
+{
+  "suite": "health",
+  "duration_ms": 60000.24474,
+  "metrics": {
+    "health_latency_ms": {
+      "max": 6.018349,
+      "count": 60,
+      "avg": 3.6147662166666663,
+      "min": 2.587921,
+      "med": 3.222063,
+      "p(95)": 5.317438349999999,
+      "p(99)": 5.931740539999999
+    },
+    "health_requests": {
+      "count": 60,
+      "rate": 0.9999959210166381,
+      "thresholds": {
+        "count==60": {
+          "ok": true
+        }
+      }
+    },
+    "health_http_5xx_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 60
+    },
+    "health_network_failures": {
+      "rate": 0,
+      "count": 0
+    },
+    "health_auth_failures": {
+      "rate": 0,
+      "count": 0
+    },
+    "vus_max": {
+      "min": 1,
+      "max": 1,
+      "value": 1
+    },
+    "health_probe_overruns": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    },
+    "data_received": {
+      "count": 22320,
+      "rate": 371.9984826181894
+    },
+    "iteration_duration": {
+      "count": 60,
+      "avg": 999.9700009833331,
+      "min": 998.542095,
+      "med": 1000.0671179999999,
+      "p(95)": 1000.8266049,
+      "p(99)": 1001.3723043900001,
+      "max": 1001.599324
+    },
+    "iterations": {
+      "count": 60,
+      "rate": 0.9999959210166381
+    },
+    "data_sent": {
+      "count": 6900,
+      "rate": 114.99953091691339
+    },
+    "vus": {
+      "value": 1,
+      "min": 1,
+      "max": 1
+    },
+    "health_unexpected": {
+      "rate": 0,
+      "count": 0
+    },
+    "health_availability": {
+      "fails": 0,
+      "rate": 1,
+      "passes": 60,
+      "thresholds": {
+        "rate>=0.995": {
+          "ok": true
+        }
+      }
+    },
+    "health_successes": {
+      "count": 60,
+      "rate": 0.9999959210166381
+    },
+    "health_conflicts": {
+      "rate": 0,
+      "count": 0
+    },
+    "health_http_5xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "health_other_unexpected": {
+      "count": 0,
+      "rate": 0
+    }
+  },
+  "k6_exit_code": 0,
+  "passed": true
+}
