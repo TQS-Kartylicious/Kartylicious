@@ -10,12 +10,12 @@ import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
+import pt.ua.kartylicious.payments.RentalPaymentService;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.FareCalculator;
 
@@ -24,7 +24,7 @@ public class BookingService {
   private final FareCalculator fareCalculator;
   private final HubRepository hubRepository;
   private final BookingRepository bookingRepository;
-  private final PaymentPort paymentPort;
+  private final RentalPaymentService rentalPaymentService;
   private final UserAccountRepository userAccountRepository;
   private final ReservationLifecycleService reservationLifecycleService;
   private final MunicipalRulesService municipalRules;
@@ -34,7 +34,7 @@ public class BookingService {
       FareCalculator fareCalculator,
       HubRepository hubRepository,
       BookingRepository bookingRepository,
-      PaymentPort paymentPort,
+      RentalPaymentService rentalPaymentService,
       UserAccountRepository userAccountRepository,
       ReservationLifecycleService reservationLifecycleService,
       MunicipalRulesService municipalRules,
@@ -42,7 +42,7 @@ public class BookingService {
     this.fareCalculator = fareCalculator;
     this.hubRepository = hubRepository;
     this.bookingRepository = bookingRepository;
-    this.paymentPort = paymentPort;
+    this.rentalPaymentService = rentalPaymentService;
     this.userAccountRepository = userAccountRepository;
     this.reservationLifecycleService = reservationLifecycleService;
     this.municipalRules = municipalRules;
@@ -64,6 +64,7 @@ public class BookingService {
     if (!user.active()) {
       throw new BookingValidationException("User account is inactive.");
     }
+    var paymentMethod = rentalPaymentService.requireUsableMethod(userId);
     var activeBookings =
         reservationLifecycleService.activeByKart(request.hubId(), request.kartId());
     var elsewhere = reservationLifecycleService.unexpiredAtOtherHubs(
@@ -85,9 +86,7 @@ public class BookingService {
     }
 
     var bookingId = UUID.randomUUID();
-    if (!paymentPort.authorizeSecurityDeposit(userId, bookingId)) {
-      throw new DepositAuthorizationException();
-    }
+    rentalPaymentService.authorize(paymentMethod, bookingId);
     var booking =
         new Booking(
             bookingId,

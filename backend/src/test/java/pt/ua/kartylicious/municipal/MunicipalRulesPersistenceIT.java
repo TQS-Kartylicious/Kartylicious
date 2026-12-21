@@ -44,6 +44,7 @@ import pt.ua.kartylicious.municipal.persistence.MunicipalRulesInitializer;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -80,6 +81,8 @@ class MunicipalRulesPersistenceIT {
   void resetMunicipalState() {
     jdbc.update("delete from payment_settlements");
     jdbc.update("delete from payment_authorizations");
+    jdbc.update("delete from simulated_payment_tokens");
+    jdbc.update("delete from payment_methods");
     jdbc.update("delete from rides");
     jdbc.update("delete from bookings");
     jdbc.update("delete from maintenance_tickets");
@@ -301,6 +304,9 @@ class MunicipalRulesPersistenceIT {
             "karty-44-" + id + "@example.com",
             "not-used",
             role));
+    if (role == UserRole.END_USER) {
+      SyntheticPaymentFixtures.saveApproved(jdbc, id);
+    }
     return id;
   }
 

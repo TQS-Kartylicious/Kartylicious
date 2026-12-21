@@ -29,12 +29,6 @@ class KartUnavailableException extends BookingException {
   }
 }
 
-class DepositAuthorizationException extends BookingException {
-  DepositAuthorizationException() {
-    super("Update your payment method");
-  }
-}
-
 class BookingNotFoundException extends BookingException {
   BookingNotFoundException() {
     super("Reservation not found.");

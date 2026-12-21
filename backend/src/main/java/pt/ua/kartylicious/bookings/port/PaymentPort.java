@@ -1,10 +1,16 @@
 package pt.ua.kartylicious.bookings.port;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface PaymentPort {
-  boolean authorizeSecurityDeposit(UUID userId, UUID operationId);
+  Optional<CardTokenizationResult> tokenize(CardDetails details);
+
+  void removeToken(String paymentToken);
+
+  DepositAuthorizationOutcome authorizeSecurityDeposit(
+      UUID userId, UUID operationId, String paymentToken);
 
   boolean hasAuthorizedDeposit(UUID userId, UUID operationId);
 

@@ -20,11 +20,11 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
@@ -32,6 +32,12 @@ import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
+import pt.ua.kartylicious.payments.ExpiredPaymentMethodException;
+import pt.ua.kartylicious.payments.MissingPaymentMethodException;
+import pt.ua.kartylicious.payments.PaymentDeclinedException;
+import pt.ua.kartylicious.payments.PaymentMethod;
+import pt.ua.kartylicious.payments.RentalPaymentService;
+import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -50,7 +56,8 @@ class BookingServiceTest {
 
   @Mock private BookingRepository bookingRepository;
 
-  @Mock private PaymentPort paymentPort;
+  @Mock private RentalPaymentService rentalPaymentService;
+  @Mock private PaymentMethod savedMethod;
 
   @Mock private UserAccountRepository userAccountRepository;
 
@@ -73,7 +80,7 @@ class BookingServiceTest {
             new FareCalculator(municipalRules),
             hubRepository,
             bookingRepository,
-            paymentPort,
+            rentalPaymentService,
             userAccountRepository,
             reservationLifecycleService,
             municipalRulesService,
@@ -82,7 +89,7 @@ class BookingServiceTest {
     lenient()
         .when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of());
-    lenient().when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
+    lenient().when(rentalPaymentService.requireUsableMethod(any())).thenReturn(savedMethod);
     lenient()
         .when(hubRepository.reserveKart(HUB_ID, KART_ID))
         .thenReturn(KartReservationResult.RESERVED);
@@ -108,7 +115,8 @@ class BookingServiceTest {
 
     assertThat(response.status()).isEqualTo(BookingStatus.ACTIVE.name());
     assertThat(response.message()).isEqualTo("Booking confirmed.");
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(rentalPaymentService).requireUsableMethod(FIRST_USER);
+    verify(rentalPaymentService).authorize(eq(savedMethod), any(UUID.class));
     verify(hubRepository).reserveKart(HUB_ID, KART_ID);
     verify(bookingRepository).save(any(Booking.class));
   }
@@ -125,7 +133,6 @@ class BookingServiceTest {
     var response = bookingService.activeBookings(FIRST_USER).getFirst();
 
     assertThat(response.projectedCharge()).isEqualByComparingTo("8.50");
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
   }
 
   @Requirement("KARTY-36")
@@ -311,7 +318,8 @@ class BookingServiceTest {
     assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
         .isInstanceOf(IllegalStateException.class);
 
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(rentalPaymentService).requireUsableMethod(FIRST_USER);
+    verify(rentalPaymentService).authorize(eq(savedMethod), any(UUID.class));
   }
 
   @Requirement({"KARTY-36", "KARTY-44"})
@@ -324,12 +332,71 @@ class BookingServiceTest {
         .hasMessage("Maximum permitted rental duration: 30 minutes");
   }
 
+
+  @Requirement("KARTY-42")
+  @Test
+  void rejectsBookingWithoutACardBeforeTouchingKartAvailabilityOrGateway() {
+    when(rentalPaymentService.requireUsableMethod(FIRST_USER))
+        .thenThrow(new MissingPaymentMethodException());
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOf(MissingPaymentMethodException.class)
+        .hasMessage("Add a payment method first.");
+
+    verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
+    verify(rentalPaymentService, never()).authorize(any(), any());
+    verify(bookingRepository, never()).save(any(Booking.class));
+  }
+
+  @Requirement("KARTY-42")
+  @Test
+  void rejectsBookingWithAnExpiredCardBeforeTouchingKartAvailabilityOrGateway() {
+    when(rentalPaymentService.requireUsableMethod(FIRST_USER))
+        .thenThrow(new ExpiredPaymentMethodException());
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOf(ExpiredPaymentMethodException.class)
+        .hasMessage("Your payment method has expired. Update it first.");
+
+    verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
+    verify(rentalPaymentService, never()).authorize(any(), any());
+    verify(bookingRepository, never()).save(any(Booking.class));
+  }
+
+  @Requirement("KARTY-42")
+  @Test
+  void declinedAuthorizationDoesNotCreateAReservation() {
+    doThrow(new PaymentDeclinedException())
+        .when(rentalPaymentService)
+        .authorize(eq(savedMethod), any(UUID.class));
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOf(PaymentDeclinedException.class)
+        .hasMessage("Update your payment method");
+
+    verify(bookingRepository, never()).save(any(Booking.class));
+  }
+
+  @Requirement("KARTY-42")
+  @Test
+  void paymentOutageDoesNotCreateAReservation() {
+    doThrow(new PaymentServiceUnavailableException())
+        .when(rentalPaymentService)
+        .authorize(eq(savedMethod), any(UUID.class));
+
+    assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
+        .isInstanceOf(PaymentServiceUnavailableException.class)
+        .hasMessage("Payment service unavailable. Please try again later.");
+
+    verify(bookingRepository, never()).save(any(Booking.class));
+  }
+
   private void assertUnavailable() {
     assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), FIRST_USER))
         .isInstanceOf(KartUnavailableException.class)
         .hasMessage("The kart is no longer available.");
 
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(rentalPaymentService, never()).authorize(any(), any());
     verify(bookingRepository, never()).save(any(Booking.class));
   }
 

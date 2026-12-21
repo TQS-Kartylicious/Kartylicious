@@ -49,3 +49,17 @@ Run from `backend/` unless stated otherwise.
 - Do not modify files in `docs/` unless asked.
 - Keep changes small and scoped to one story; do not refactor unrelated code.
 - In the PR description, state what you changed, how it was tested, and that AI was used.
+
+## Agent skills
+
+### Issue tracker
+
+Engineering skills track issues and specs as local Markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five default triage labels as issue status values. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.

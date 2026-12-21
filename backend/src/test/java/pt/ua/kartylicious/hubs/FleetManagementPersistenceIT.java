@@ -32,6 +32,7 @@ import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.RideCompletionRequest;
 import pt.ua.kartylicious.rides.RideRequest;
 import pt.ua.kartylicious.rides.RideService;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @Testcontainers
@@ -313,6 +314,7 @@ class FleetManagementPersistenceIT {
   private UUID rider() {
     var id = UUID.randomUUID();
     users.save(new UserAccount(id, "fleet-" + id, id + "@example.test", "unused", UserRole.END_USER));
+    SyntheticPaymentFixtures.saveApproved(jdbc, id);
     return id;
   }
 
