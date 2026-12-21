@@ -54,6 +54,13 @@ function DashboardPage({ username }) {
                   Your next ride is waiting at a municipal hub. Pick a kart, check the battery,
                   and go.
                 </p>
+                <button
+                  className="btn btn--primary"
+                  type="button"
+                  onClick={() => navigate('/settings/payment')}
+                >
+                  Payment Settings
+                </button>
               </div>
               <div className="welcome__badge" aria-hidden="true">
                 <span>25</span>

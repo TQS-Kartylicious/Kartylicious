@@ -1,0 +1,305 @@
+package pt.ua.kartylicious.payments;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import pt.ua.kartylicious.bookings.port.CardDetails;
+import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.registration.UserAccount;
+import pt.ua.kartylicious.registration.UserRole;
+import pt.ua.kartylicious.registration.port.UserAccountRepository;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+@Requirement("KARTY-42")
+class PaymentMethodPersistenceIT {
+  private static final UUID END_USER =
+      UUID.fromString("00000000-0000-0000-0000-000000000401");
+  private static final UUID OTHER_USER =
+      UUID.fromString("00000000-0000-0000-0000-000000000402");
+  private static final UUID OPERATOR =
+      UUID.fromString("00000000-0000-0000-0000-000000000403");
+  private static final UUID ADMIN =
+      UUID.fromString("00000000-0000-0000-0000-000000000404");
+
+  @Container
+  private static final PostgreSQLContainer POSTGRES =
+      new PostgreSQLContainer("postgres:16-alpine");
+
+  @Autowired private MockMvc mockMvc;
+  @Autowired private JdbcTemplate jdbcTemplate;
+  @Autowired private JwtEncoder jwtEncoder;
+  @Autowired private UserAccountRepository userAccountRepository;
+  @Autowired private PaymentPort paymentPort;
+
+  @DynamicPropertySource
+  static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
+    registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+    registry.add("spring.datasource.username", POSTGRES::getUsername);
+    registry.add("spring.datasource.password", POSTGRES::getPassword);
+    registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+  }
+
+  @BeforeEach
+  void resetPaymentMethods() {
+    jdbcTemplate.update("delete from payment_methods");
+    saveAccount(END_USER, "payment-end-user", UserRole.END_USER);
+    saveAccount(OTHER_USER, "payment-other-user", UserRole.END_USER);
+    saveAccount(OPERATOR, "payment-operator", UserRole.OPERATOR);
+    saveAccount(ADMIN, "payment-admin", UserRole.ADMIN);
+  }
+
+  @Test
+  void getReturnsNoContentWhenTheAccountHasNoSavedCard() throws Exception {
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isNoContent())
+        .andExpect(header().string("Cache-Control", "no-store"));
+  }
+
+  @Test
+  void saveReturnsCreatedMaskedCardWithIdentityVersionEtagAndNoStore() throws Exception {
+    var created =
+        mockMvc
+            .perform(
+                post("/api/me/payment-method")
+                    .header("Authorization", bearer(END_USER))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(cardJson("4242 4242 4242 4242", 12, 2030, "123")))
+            .andExpect(status().isCreated())
+            .andExpect(header().exists("ETag"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.brand").value("Visa"))
+            .andExpect(jsonPath("$.lastFourDigits").value("4242"))
+            .andExpect(jsonPath("$.expiryMonth").value(12))
+            .andExpect(jsonPath("$.expiryYear").value(2030))
+            .andExpect(jsonPath("$.expired").value(false))
+            .andExpect(jsonPath("$.token").doesNotExist())
+            .andExpect(jsonPath("$.number").doesNotExist())
+            .andExpect(jsonPath("$.cvc").doesNotExist())
+            .andReturn();
+
+    var body = created.getResponse().getContentAsString();
+    assertThat(body).doesNotContain("4242424242424242");
+    assertThat(body).doesNotContain("\"123\"");
+    assertThat(body).doesNotContain("tok_");
+
+    var row =
+        jdbcTemplate.queryForMap(
+            "select id, version from payment_methods where account_id = ?", END_USER);
+    var expectedEtag = "\"" + row.get("id") + "-" + row.get("version") + "\"";
+    assertThat(created.getResponse().getHeader("ETag")).isEqualTo(expectedEtag);
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(header().string("ETag", expectedEtag))
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.brand").value("Visa"))
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"))
+        .andExpect(jsonPath("$.expiryMonth").value(12))
+        .andExpect(jsonPath("$.expiryYear").value(2030))
+        .andExpect(jsonPath("$.expired").value(false));
+  }
+
+  @Test
+  void duplicateCreationReturnsConflictAndKeepsOneCard() throws Exception {
+    save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
+
+    save(END_USER, "5555 5555 5555 4444", 12, 2030, "123")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("A payment method is already saved."));
+
+    assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"));
+  }
+
+  @Test
+  void rejectsUnauthenticatedAndNonEndUserAccess() throws Exception {
+    mockMvc.perform(get("/api/me/payment-method")).andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(post("/api/me/payment-method").contentType(MediaType.APPLICATION_JSON).content(cardJson("4242424242424242", 12, 2030, "123")))
+        .andExpect(status().isUnauthorized());
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(OPERATOR)))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(ADMIN)))
+        .andExpect(status().isForbidden());
+    save(OPERATOR, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isForbidden());
+    save(ADMIN, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isForbidden());
+
+    assertThat(count("payment_methods")).isZero();
+  }
+
+  @Test
+  void scopesPaymentMethodsToTheAuthenticatedAccount() throws Exception {
+    save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
+    save(OTHER_USER, "5555 5555 5555 4444", 11, 2031, "456").andExpect(status().isCreated());
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"))
+        .andExpect(jsonPath("$.brand").value("Visa"));
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(OTHER_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4444"))
+        .andExpect(jsonPath("$.brand").value("Mastercard"));
+    assertThat(count("payment_methods")).isEqualTo(2);
+  }
+
+  @Test
+  void persistsOnlyMaskedMetadataWithoutSensitiveColumnsOrValues() throws Exception {
+    save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
+
+    var columns =
+        jdbcTemplate.queryForList(
+            """
+            select column_name from information_schema.columns
+            where table_name = 'payment_methods'
+            """,
+            String.class);
+    assertThat(columns)
+        .contains("id", "account_id", "token", "brand", "last_four_digits", "expiry_month",
+            "expiry_year", "version", "created_at", "updated_at")
+        .doesNotContain("number", "card_number", "cvc", "cvv", "security_code");
+
+    var row =
+        jdbcTemplate.queryForMap("select * from payment_methods where account_id = ?", END_USER);
+    assertThat(String.valueOf(row.get("brand"))).isEqualTo("Visa");
+    assertThat(String.valueOf(row.get("last_four_digits"))).isEqualTo("4242");
+    assertThat(String.valueOf(row.get("token"))).startsWith("tok_");
+    assertThat(row.values().stream().map(String::valueOf).toList())
+        .noneMatch(value -> value.contains("4242424242424242"));
+
+    var committed =
+        new JdbcTemplate(jdbcTemplate.getDataSource())
+            .queryForMap("select brand, last_four_digits from payment_methods where account_id = ?",
+                END_USER);
+    assertThat(committed.get("brand")).isEqualTo("Visa");
+    assertThat(committed.get("last_four_digits")).isEqualTo("4242");
+  }
+
+  @Test
+  void reportsTheExpiredIndicatorForACardPastItsExpiryMonth() throws Exception {
+    var now = Timestamp.from(Instant.now());
+    jdbcTemplate.update(
+        """
+        insert into payment_methods
+          (id, account_id, token, brand, last_four_digits, expiry_month, expiry_year,
+           version, created_at, updated_at)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        UUID.randomUUID(), END_USER, "tok_expired", "Visa", "4242", 1, 2020, 0L, now, now);
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.expired").value(true));
+  }
+
+  @Test
+  void rejectsInvalidAndSandboxRejectedCardsWithoutSaving() throws Exception {
+    save(END_USER, "4242 4242 4242 4241", 12, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    save(END_USER, "4000 0000 0000 0002", 12, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    save(END_USER, "4242 4242 4242 4242", 12, 2020, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+
+    assertThat(count("payment_methods")).isZero();
+  }
+
+  @Test
+  void simulatedTokenizationRecognizesTheApprovedSuccessCatalogue() {
+    assertThat(paymentPort.tokenize(new CardDetails("4242 4242 4242 4242", 12, 2030, "123")))
+        .hasValueSatisfying(
+            result -> {
+              assertThat(result.brand()).isEqualTo("Visa");
+              assertThat(result.lastFourDigits()).isEqualTo("4242");
+              assertThat(result.token()).isNotBlank();
+            });
+    assertThat(paymentPort.tokenize(new CardDetails("5555555555554444", 12, 2030, "123")))
+        .hasValueSatisfying(
+            result -> {
+              assertThat(result.brand()).isEqualTo("Mastercard");
+              assertThat(result.lastFourDigits()).isEqualTo("4444");
+            });
+    assertThat(paymentPort.tokenize(new CardDetails("4000000000000002", 12, 2030, "123")))
+        .isEmpty();
+    assertThat(paymentPort.tokenize(new CardDetails("4111111111111111", 12, 2030, "123")))
+        .isEmpty();
+  }
+
+  private org.springframework.test.web.servlet.ResultActions save(
+      UUID userId, String number, int month, int year, String cvc) throws Exception {
+    return mockMvc.perform(
+        post("/api/me/payment-method")
+            .header("Authorization", bearer(userId))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(cardJson(number, month, year, cvc)));
+  }
+
+  private String cardJson(String number, int month, int year, String cvc) {
+    return """
+        {"number":"%s","expiryMonth":%d,"expiryYear":%d,"cvc":"%s"}
+        """
+        .formatted(number, month, year, cvc);
+  }
+
+  private void saveAccount(UUID id, String name, UserRole role) {
+    userAccountRepository.save(
+        new UserAccount(id, name, name + "@example.com", "not-used", role));
+  }
+
+  private String bearer(UUID userId) {
+    var now = Instant.now();
+    var claims =
+        JwtClaimsSet.builder()
+            .issuer("kartylicious-test")
+            .subject(userId.toString())
+            .issuedAt(now)
+            .expiresAt(now.plusSeconds(300))
+            .build();
+    var token = jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+    return "Bearer " + token;
+  }
+
+  private int count(String tableExpression) {
+    return jdbcTemplate.queryForObject("select count(*) from " + tableExpression, Integer.class);
+  }
+}

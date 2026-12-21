@@ -51,4 +51,30 @@ export function AdminRoute({ children }) {
   return children
 }
 
+export function EndUserRoute({ children }) {
+  const { token, user, isSessionLoading } = useAuth()
+  const isAllowed = Boolean(token) && !isSessionLoading && user?.role === 'END_USER'
+
+  useEffect(() => {
+    if (isSessionLoading) return
+    if (!token || !user) {
+      replacePath('/login')
+      return
+    }
+    if (user.role !== 'END_USER') {
+      replacePath('/dashboard')
+    }
+  }, [isSessionLoading, token, user])
+
+  if (!isAllowed) {
+    return (
+      <div className="screen-loader" role="status">
+        <span className="spinner" aria-hidden="true" />
+        Checking access…
+      </div>
+    )
+  }
+  return children
+}
+
 export default ProtectedRoute

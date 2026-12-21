@@ -78,6 +78,33 @@ their simulated deposit holds in a single transaction per kart. Configure the
 interval with `RESERVATION_EXPIRY_INTERVAL` (for example, `10s`). The automated
 test and browser fixture configurations disable scheduling for deterministic setup.
 
+## Payment method
+
+An End User manages one simulated debit or credit card through Payment Settings
+(`/settings/payment` in the dashboard). Saving a card only tokenizes it and
+never places a charge or hold. Existing accounts start with no card.
+
+The API is scoped to the authenticated End User (BR12); ownership is derived
+from the JWT, never a request-supplied user ID.
+
+- `GET /api/me/payment-method` returns `204` when no card is saved, or `200`
+  with `brand`, `lastFourDigits`, `expiryMonth`, `expiryYear` and `expired`,
+  plus an identity/version `ETag`. Responses disable caching with
+  `Cache-Control: no-store`.
+- `POST /api/me/payment-method` accepts
+  `{"number":"4242 4242 4242 4242","expiryMonth":12,"expiryYear":2030,"cvc":"123"}`
+  and returns `201` with the masked card and `ETag`. A duplicate card returns
+  `409`. Invalid or rejected details return `400` with
+  `{"message":"Invalid card details"}`.
+- Missing or invalid authentication returns `401`; other roles return `403`.
+
+Only the documented synthetic cards are accepted (`4242 4242 4242 4242` and
+`5555 5555 5555 4444` save and authorize). Tokens are internal, and full card
+numbers and CVCs are never persisted, logged, returned or written to browser
+storage. Only the token and masked metadata are stored in the
+`payment_methods` table, with a unique account key enforcing one card per
+account.
+
 ## Simulated payments
 
 The gateway uses PostgreSQL to store simulated holds (`AUTHORIZED`, `RELEASED`

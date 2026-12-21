@@ -1,0 +1,163 @@
+package pt.ua.kartylicious.payments;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
+import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
+
+@ExtendWith(MockitoExtension.class)
+@Requirement("KARTY-42")
+class PaymentMethodServiceTest {
+  private static final Instant NOW = Instant.parse("2026-12-21T10:00:00Z");
+  private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+  private static final UUID ACCOUNT_ID = UUID.fromString("00000000-0000-0000-0000-000000000201");
+
+  @Mock private PaymentMethodRepository repository;
+  @Mock private PaymentPort paymentPort;
+
+  private PaymentMethodService service;
+
+  @BeforeEach
+  void setUp() {
+    service =
+        new PaymentMethodService(repository, paymentPort, new CardValidator(CLOCK), CLOCK);
+  }
+
+  @Test
+  void saveTokenizesAndStoresOnlyMaskedMetadata() {
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_internal", "Visa", "4242")));
+    when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    var saved = service.save(validRequest(), ACCOUNT_ID);
+
+    assertThat(saved.accountId()).isEqualTo(ACCOUNT_ID);
+    assertThat(saved.token()).isEqualTo("tok_internal");
+    assertThat(saved.brand()).isEqualTo("Visa");
+    assertThat(saved.lastFourDigits()).isEqualTo("4242");
+    assertThat(saved.expiryMonth()).isEqualTo(12);
+    assertThat(saved.expiryYear()).isEqualTo(2030);
+    assertThat(saved.createdAt()).isEqualTo(NOW);
+    assertThat(saved.version()).isZero();
+
+    var captor = ArgumentCaptor.forClass(PaymentMethod.class);
+    verify(repository).save(captor.capture());
+    assertThat(captor.getValue().toString()).doesNotContain("4242424242424242");
+    assertThat(captor.getValue().toString()).contains("lastFourDigits=4242");
+    assertThat(validRequest().toString()).doesNotContain("4242424242424242").doesNotContain("123");
+  }
+
+  @Test
+  void saveRejectsADuplicateAccountCard() {
+    when(repository.findByAccountId(ACCOUNT_ID))
+        .thenReturn(Optional.of(existingMethod()));
+
+    assertThatThrownBy(() -> service.save(validRequest(), ACCOUNT_ID))
+        .isInstanceOf(PaymentMethodAlreadyExistsException.class)
+        .hasMessage("A payment method is already saved.");
+
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void saveRejectsInvalidDetailsBeforeTokenizing() {
+    var request = new PaymentMethodRequest("4242424242424241", 12, 2030, "123");
+
+    assertThatThrownBy(() -> service.save(request, ACCOUNT_ID))
+        .isInstanceOf(InvalidCardDetailsException.class)
+        .hasMessage("Invalid card details");
+
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void saveRejectsACardTheSimulatorRefusesToTokenize() {
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+    when(paymentPort.tokenize(any())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.save(validRequest(), ACCOUNT_ID))
+        .isInstanceOf(InvalidCardDetailsException.class)
+        .hasMessage("Invalid card details");
+
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  void saveTranslatesAUniqueConstraintRaceIntoADuplicateConflict() {
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_internal", "Visa", "4242")));
+    when(repository.save(any())).thenThrow(new DataIntegrityViolationException("duplicate"));
+
+    assertThatThrownBy(() -> service.save(validRequest(), ACCOUNT_ID))
+        .isInstanceOf(PaymentMethodAlreadyExistsException.class);
+  }
+
+  @Test
+  void findReturnsTheSavedMethod() {
+    when(repository.findByAccountId(ACCOUNT_ID))
+        .thenReturn(Optional.of(existingMethod()));
+
+    assertThat(service.find(ACCOUNT_ID)).isPresent();
+  }
+
+  @Test
+  void toResponseComputesTheExpiredIndicator() {
+    var expired = existingMethod();
+    var active =
+        new PaymentMethod(
+            expired.id(),
+            expired.accountId(),
+            expired.token(),
+            expired.brand(),
+            expired.lastFourDigits(),
+            1,
+            2027,
+            0L,
+            NOW,
+            NOW);
+
+    assertThat(service.toResponse(expired).expired()).isTrue();
+    assertThat(service.toResponse(active).expired()).isFalse();
+  }
+
+  private PaymentMethodRequest validRequest() {
+    return new PaymentMethodRequest("4242 4242 4242 4242", 12, 2030, "123");
+  }
+
+  private PaymentMethod existingMethod() {
+    return new PaymentMethod(
+        UUID.randomUUID(),
+        ACCOUNT_ID,
+        "tok_internal",
+        "Visa",
+        "4242",
+        1,
+        2026,
+        0L,
+        NOW,
+        NOW);
+  }
+}

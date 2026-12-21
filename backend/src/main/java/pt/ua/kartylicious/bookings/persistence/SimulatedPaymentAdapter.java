@@ -4,12 +4,16 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.persistence.PaymentAuthorizationEntity.Status;
+import pt.ua.kartylicious.bookings.port.CardDetails;
+import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 
 /** Simulates deposit holds and fare capture in the same database as bookings and rides. */
@@ -17,6 +21,8 @@ import pt.ua.kartylicious.bookings.port.PaymentPort;
 @Transactional
 public class SimulatedPaymentAdapter implements PaymentPort {
   private static final BigDecimal MAXIMUM_STORED_AMOUNT = new BigDecimal("9999999999.99");
+  private static final Set<String> TOKENIZABLE_CARDS =
+      Set.of("4242424242424242", "5555555555554444", "4000000000009995", "4000000000000051");
 
   private final JdbcTemplate jdbc;
   private final Clock clock;
@@ -27,6 +33,26 @@ public class SimulatedPaymentAdapter implements PaymentPort {
     this.jdbc = jdbc;
     this.clock = clock;
     this.declineUserId = decline.isBlank() ? null : UUID.fromString(decline);
+  }
+
+  @Override
+  public Optional<CardTokenizationResult> tokenize(CardDetails details) {
+    if (details == null) {
+      return Optional.empty();
+    }
+    var digits = details.digits();
+    if (!TOKENIZABLE_CARDS.contains(digits)) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new CardTokenizationResult(
+            "tok_" + UUID.randomUUID(),
+            brandFor(digits),
+            digits.substring(digits.length() - 4)));
+  }
+
+  private String brandFor(String digits) {
+    return digits.startsWith("5") ? "Mastercard" : "Visa";
   }
 
   @Override
