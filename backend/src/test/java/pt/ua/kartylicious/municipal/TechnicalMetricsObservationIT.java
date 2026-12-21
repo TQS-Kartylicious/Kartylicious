@@ -48,6 +48,7 @@ import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.Ride;
 import pt.ua.kartylicious.rides.RideStatus;
 import pt.ua.kartylicious.rides.port.RideRepository;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @ActiveProfiles("e2e")
@@ -302,6 +303,9 @@ class TechnicalMetricsObservationIT {
             "karty-47-observation-" + id + "@example.test",
             "not-used",
             role));
+    if (role == UserRole.END_USER) {
+      SyntheticPaymentFixtures.saveApproved(jdbc, id);
+    }
     return id;
   }
 

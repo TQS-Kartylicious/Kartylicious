@@ -26,12 +26,6 @@ public class BookingExceptionHandler {
     return Map.of("message", exception.getMessage());
   }
 
-  @ExceptionHandler(DepositAuthorizationException.class)
-  @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
-  public Map<String, String> deposit(DepositAuthorizationException exception) {
-    return Map.of("message", exception.getMessage());
-  }
-
   @ExceptionHandler(BookingNotFoundException.class)
   @ResponseStatus(HttpStatus.NOT_FOUND)
   public Map<String, String> notFound(BookingNotFoundException exception) {

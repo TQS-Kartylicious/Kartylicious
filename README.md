@@ -116,6 +116,30 @@ from the JWT, never a request-supplied user ID.
   `{"message":"Your payment method has changed. Please refresh and try again."}`.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
+### Reservation payment eligibility
+
+`POST /api/bookings` requires a saved payment method. Before checking kart
+availability or calling the payment gateway, the backend reads the saved card:
+a missing card returns `402` with `{"message":"Add a payment method first."}`
+and an expired card returns `402` with
+`{"message":"Your payment method has expired. Update it first."}`. Neither
+case changes kart status or creates a booking or hold.
+
+With an eligible card, the backend authorizes the simulated deposit using the
+saved token. A decline or insufficient funds returns `402` with
+`{"message":"Update your payment method"}`; the saved card is kept. A gateway
+outage returns `503` with
+`{"message":"Payment service unavailable. Please try again later."}`. Both
+failures roll back the reservation and leave the kart available and no hold or
+booking persisted.
+
+In the hub directory, confirming a reservation checks for a saved card before
+submitting. Missing or expired cards, and a `402` decline response, show the
+matching message with `Cancel` and `Go to Payment Settings` actions. `Cancel`
+clears the problem and refreshes availability; changing the card opens Payment
+Settings, and returning to the directory requires explicitly submitting the
+reservation again.
+
 Both the Payment Settings form and the backend validate the card number,
 expiry and CVC. The number must contain 13–19 digits after removing spaces and
 pass the Luhn checksum, the month must be `01`–`12`, the card must be valid

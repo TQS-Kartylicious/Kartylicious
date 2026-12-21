@@ -2,6 +2,7 @@ package pt.ua.kartylicious.rides;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,6 +49,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.bookings.Booking;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.faults.FaultReport;
@@ -55,6 +57,7 @@ import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -93,6 +96,8 @@ class RidePersistenceIT {
 
   @BeforeEach
   void resetRideState() {
+    jdbcTemplate.update("delete from simulated_payment_tokens");
+    jdbcTemplate.update("delete from payment_methods");
     jdbcTemplate.update("delete from maintenance_tickets");
     jdbcTemplate.update("delete from fault_reports");
     jdbcTemplate.update("delete from rides");
@@ -126,7 +131,10 @@ class RidePersistenceIT {
             "karty-33-end-user@example.com",
             "not-used",
             UserRole.END_USER));
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, USER_ID);
     when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
+    when(paymentPort.authorizeSecurityDeposit(any(), any(), anyString()))
+        .thenReturn(DepositAuthorizationOutcome.AUTHORIZED);
     when(paymentPort.hasAuthorizedDeposit(any(), any())).thenReturn(true);
     when(paymentPort.captureFinalCharge(any(), any(), any(), any())).thenReturn(true);
   }
@@ -202,7 +210,7 @@ class RidePersistenceIT {
 
     assertThat(count("bookings where status = 'COMPLETED'")).isEqualTo(2);
     assertThat(count("rides where status = 'COMPLETED'")).isEqualTo(2);
-    verify(paymentPort, times(2)).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, times(2)).authorizeSecurityDeposit(any(), any(), anyString());
     verify(paymentPort).captureFinalCharge(
         org.mockito.ArgumentMatchers.eq(nextRider), org.mockito.ArgumentMatchers.eq(second),
         org.mockito.ArgumentMatchers.eq(secondRide), any());
@@ -401,6 +409,9 @@ class RidePersistenceIT {
     var id = UUID.randomUUID();
     userAccountRepository.save(
         new UserAccount(id, "fault-" + id, id + "@example.test", "unused", role));
+    if (role == UserRole.END_USER) {
+      SyntheticPaymentFixtures.saveApproved(jdbcTemplate, id);
+    }
     return id;
   }
 

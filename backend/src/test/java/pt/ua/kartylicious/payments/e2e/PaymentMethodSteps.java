@@ -2,12 +2,15 @@ package pt.ua.kartylicious.payments.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.assertions.PlaywrightAssertions;
 import com.microsoft.playwright.options.AriaRole;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
@@ -129,5 +132,25 @@ public class PaymentMethodSteps {
     page().reload();
     PlaywrightAssertions.assertThat(page().getByText("Mastercard •••• 4444")).isVisible();
     PlaywrightAssertions.assertThat(page().getByText("Test environment")).isVisible();
+  }
+
+  @When("I attempt to {string} without a saved payment method")
+  public void attemptRentalWithoutSavedPaymentMethod(String operation) {
+    if (!"reserve a kart".equals(operation)) {
+      throw new IllegalArgumentException("Unsupported rental operation: " + operation);
+    }
+    page()
+        .locator(".kart-card")
+        .filter(new Locator.FilterOptions().setHasText("K-101"))
+        .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Select kart"))
+        .click();
+    var start =
+        LocalDateTime.now()
+            .plusHours(2)
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"));
+    page().getByLabel("Start time").fill(start);
+    page().getByLabel("Duration (minutes)").fill("30");
+    page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm booking"))
+        .click();
   }
 }

@@ -48,3 +48,17 @@ Feature: Save and view a payment method
       And my saved card shows brand "Mastercard" and last four digits "4444"
       And the card form inputs are cleared
       And the replaced saved card details remain after refreshing
+
+  Rule: A rental needs a saved payment method
+
+    @KARTY-42 @BR7
+    Scenario Outline: Block a rental without a saved payment method
+      Given the "K-101" mini-kart is available at the "Central Square" municipal hub
+      When I attempt to "<operation>" without a saved payment method
+      Then the booking page shows "Add a payment method first."
+      And the booking page shows "No active trips."
+      And the "K-101" mini-kart has status "Available"
+
+      Examples:
+        | operation      |
+        | reserve a kart |

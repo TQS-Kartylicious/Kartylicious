@@ -39,6 +39,7 @@ import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.observability.TelemetryMetricsState;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @Testcontainers
@@ -338,6 +339,7 @@ class MqttTelemetryIT {
     var id = UUID.randomUUID();
     users.save(new UserAccount(
         id, "telemetry-" + id, id + "@example.test", "unused", UserRole.END_USER));
+    SyntheticPaymentFixtures.saveApproved(jdbc, id);
     return id;
   }
 

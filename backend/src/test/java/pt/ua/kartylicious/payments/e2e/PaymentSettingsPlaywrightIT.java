@@ -5,11 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.assertions.PlaywrightAssertions;
 import com.microsoft.playwright.options.AriaRole;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.api.Timeout;
+import pt.ua.kartylicious.e2e.support.DatabaseResetHooks;
 
 @Tag("e2e")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -585,6 +589,188 @@ class PaymentSettingsPlaywrightIT {
     }
   }
 
+  @Test
+  @Timeout(90)
+  @Requirement({ "KARTY-42", "BR7" })
+  void missingCardBlocksReservationUntilSavedAndManuallyRetried() throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      registerAndOpenDashboard(page);
+      var bookingSubmissions = new AtomicInteger();
+      page.onRequest(
+          request -> {
+            if ("POST".equals(request.method())
+                && request.url().endsWith("/api/bookings")) {
+              bookingSubmissions.incrementAndGet();
+            }
+          });
+
+      attemptReservation(page);
+
+      PlaywrightAssertions.assertThat(page.getByText("Add a payment method first.")).isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(
+                  AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel").setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(
+                  AriaRole.BUTTON,
+                  new Page.GetByRoleOptions().setName("Go to Payment Settings")))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No active trips.")).isVisible();
+      PlaywrightAssertions.assertThat(
+              kartCard(page, "K-101")
+                  .getByText("Available", new Locator.GetByTextOptions().setExact(true)))
+          .isVisible();
+      assertThat(bookingSubmissions.get()).isZero();
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel").setExact(true))
+          .click();
+      PlaywrightAssertions.assertThat(page.getByText("Add a payment method first.")).hasCount(0);
+      PlaywrightAssertions.assertThat(
+              kartCard(page, "K-101")
+                  .getByRole(
+                      AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Select kart")))
+          .isVisible();
+      assertThat(bookingSubmissions.get()).isZero();
+
+      attemptReservation(page);
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Go to Payment Settings"))
+          .click();
+      page.waitForURL("**/settings/payment");
+      saveCard(page, "4242 4242 4242 4242", "12/34", "123");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"))
+          .click();
+      page.waitForURL("**/dashboard");
+
+      attemptReservation(page);
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Booking confirmed.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"))
+                  .getByText("K-101", new Locator.GetByTextOptions().setExact(true)))
+          .isVisible();
+      assertThat(bookingSubmissions.get()).isEqualTo(1);
+    }
+  }
+
+  @Test
+  @Timeout(90)
+  @Requirement({ "KARTY-42", "BR7" })
+  void declinedCardBlocksReservationAndUpdatingTheCardAllowsManualRecovery()
+      throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      openPaymentSettings(page);
+      saveCard(page, "4000 0000 0000 9995", "12/34", "123");
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"))
+          .click();
+      page.waitForURL("**/dashboard");
+
+      attemptReservation(page);
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Update your payment method", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(
+                  AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel").setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No active trips.")).isVisible();
+      PlaywrightAssertions.assertThat(
+              kartCard(page, "K-101")
+                  .getByText("Available", new Locator.GetByTextOptions().setExact(true)))
+          .isVisible();
+
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Go to Payment Settings"))
+          .click();
+      page.waitForURL("**/settings/payment");
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("4242 4242 4242 4242");
+      page.getByLabel("Expiry date").fill("12/34");
+      page.getByLabel("CVC").fill("123");
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Payment method updated.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"))
+          .click();
+      page.waitForURL("**/dashboard");
+      attemptReservation(page);
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Booking confirmed.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"))
+                  .getByText("K-101", new Locator.GetByTextOptions().setExact(true)))
+          .isVisible();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement({ "KARTY-42", "BR7" })
+  void expiredCardBlocksReservationBeforeSubmitting() throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      registerAndOpenDashboard(page);
+      page.route(
+          "**/api/me/payment-method",
+          route -> {
+            if ("GET".equals(route.request().method())) {
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(200)
+                      .setContentType("application/json")
+                      .setHeaders(java.util.Map.of("ETag", "\"expired-card\""))
+                      .setBody(
+                          "{\"brand\":\"Visa\",\"lastFourDigits\":\"4242\","
+                              + "\"expiryMonth\":1,\"expiryYear\":2020,\"expired\":true}"));
+            } else {
+              route.resume();
+            }
+          });
+      var bookingSubmissions = new AtomicInteger();
+      page.onRequest(
+          request -> {
+            if ("POST".equals(request.method())
+                && request.url().endsWith("/api/bookings")) {
+              bookingSubmissions.incrementAndGet();
+            }
+          });
+
+      attemptReservation(page);
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Your payment method has expired. Update it first."))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByRole(
+                  AriaRole.BUTTON,
+                  new Page.GetByRoleOptions().setName("Go to Payment Settings")))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No active trips.")).isVisible();
+      PlaywrightAssertions.assertThat(
+              kartCard(page, "K-101")
+                  .getByText("Available", new Locator.GetByTextOptions().setExact(true)))
+          .isVisible();
+      assertThat(bookingSubmissions.get()).isZero();
+    }
+  }
+
   private void saveCard(Page page, String number, String expiry, String cvc) {
     page.getByLabel("Card number").fill(number);
     page.getByLabel("Expiry date").fill(expiry);
@@ -594,6 +780,33 @@ class PaymentSettingsPlaywrightIT {
     PlaywrightAssertions.assertThat(
             page.getByText("Payment method saved.", new Page.GetByTextOptions().setExact(true)))
         .isVisible();
+  }
+
+  private void attemptReservation(Page page) {
+    page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Municipal hubs"))
+        .getByRole(AriaRole.BUTTON)
+        .filter(new Locator.FilterOptions().setHasText("Central Square"))
+        .first()
+        .click();
+    PlaywrightAssertions.assertThat(
+            kartCard(page, "K-101")
+                .getByText("Available", new Locator.GetByTextOptions().setExact(true)))
+        .isVisible();
+    kartCard(page, "K-101")
+        .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Select kart"))
+        .click();
+    var start =
+        LocalDateTime.now()
+            .plusHours(2)
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"));
+    page.getByLabel("Start time").fill(start);
+    page.getByLabel("Duration (minutes)").fill("30");
+    page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm booking"))
+        .click();
+  }
+
+  private Locator kartCard(Page page, String kartId) {
+    return page.locator(".kart-card").filter(new Locator.FilterOptions().setHasText(kartId));
   }
 
   private void openPaymentSettings(Page page) {

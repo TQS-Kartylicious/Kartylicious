@@ -47,6 +47,7 @@ import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.RideCompletionRequest;
 import pt.ua.kartylicious.rides.RideRequest;
 import pt.ua.kartylicious.rides.RideService;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @Testcontainers
@@ -88,6 +89,7 @@ class PersistentPaymentIT {
   @BeforeEach
   void resetSyntheticState() {
     jdbc.update("delete from simulated_payment_tokens");
+    jdbc.update("delete from payment_methods");
     jdbc.update("delete from payment_settlements");
     jdbc.update("delete from payment_authorizations");
     jdbc.update("delete from rides");
@@ -100,6 +102,7 @@ class PersistentPaymentIT {
     for (var user : List.of(USER, DECLINED)) {
       users.save(new UserAccount(user, "payment-" + user, user + "@example.test", "unused",
           UserRole.END_USER));
+      SyntheticPaymentFixtures.saveApproved(jdbc, user);
     }
   }
 

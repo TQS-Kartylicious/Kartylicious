@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import pt.ua.kartylicious.e2e.support.E2eDatabaseSupport;
+import pt.ua.kartylicious.e2e.support.E2ePaymentSupport;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
 
@@ -43,6 +44,7 @@ public class RideSteps {
     page().getByLabel("Password").fill(PASSWORD);
     page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Create account")).click();
     page().waitForURL("**/dashboard");
+    E2ePaymentSupport.saveApprovedCard(page());
     assertThat(
         page().getByRole(
             AriaRole.HEADING, new Page.GetByRoleOptions().setName("Find your mini-kart")))

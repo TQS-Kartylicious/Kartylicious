@@ -398,7 +398,6 @@ function PaymentSettingsPage() {
                         inputMode="numeric"
                         pattern="[0-9]*"
                         autoComplete="cc-csc"
-                        maxLength={4}
                         value={cvc}
                         onChange={handleCvcChange}
                       />
