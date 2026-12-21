@@ -98,8 +98,10 @@ from the JWT, never a request-supplied user ID.
   `{"message":"Invalid card details"}`.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
-Only the documented synthetic cards are accepted (`4242 4242 4242 4242` and
-`5555 5555 5555 4444` save and authorize). Tokens are internal, and full card
+Saving accepts the documented synthetic cards (`4242 4242 4242 4242`,
+`5555 5555 5555 4444`, `4000 0000 0000 9995` and `4000 0000 0000 0051`); the
+last two save but are declined at deposit authorization. Other synthetic test
+cards are rejected. Tokens are internal, and full card
 numbers and CVCs are never persisted, logged, returned or written to browser
 storage. Only the token and masked metadata are stored in the
 `payment_methods` table, with a unique account key enforcing one card per

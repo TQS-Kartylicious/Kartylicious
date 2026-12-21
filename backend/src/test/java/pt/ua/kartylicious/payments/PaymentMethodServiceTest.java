@@ -23,6 +23,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
+import pt.ua.kartylicious.registration.UserAccount;
+import pt.ua.kartylicious.registration.UserRole;
+import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @ExtendWith(MockitoExtension.class)
 @Requirement("KARTY-42")
@@ -33,17 +36,36 @@ class PaymentMethodServiceTest {
 
   @Mock private PaymentMethodRepository repository;
   @Mock private PaymentPort paymentPort;
+  @Mock private UserAccountRepository userAccountRepository;
 
   private PaymentMethodService service;
 
   @BeforeEach
   void setUp() {
     service =
-        new PaymentMethodService(repository, paymentPort, new CardValidator(CLOCK), CLOCK);
+        new PaymentMethodService(
+            repository,
+            paymentPort,
+            userAccountRepository,
+            new CardValidator(CLOCK),
+            CLOCK);
+  }
+
+  private void stubLockedAccount() {
+    when(userAccountRepository.lockById(ACCOUNT_ID))
+        .thenReturn(
+            Optional.of(
+                new UserAccount(
+                    ACCOUNT_ID,
+                    "enduser",
+                    "enduser@example.com",
+                    "hash",
+                    UserRole.END_USER)));
   }
 
   @Test
   void saveTokenizesAndStoresOnlyMaskedMetadata() {
+    stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
     when(paymentPort.tokenize(any()))
         .thenReturn(Optional.of(new CardTokenizationResult("tok_internal", "Visa", "4242")));
@@ -69,6 +91,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void saveRejectsADuplicateAccountCard() {
+    stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID))
         .thenReturn(Optional.of(existingMethod()));
 
@@ -82,6 +105,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void saveRejectsInvalidDetailsBeforeTokenizing() {
+    stubLockedAccount();
     var request = new PaymentMethodRequest("4242424242424241", 12, 2030, "123");
 
     assertThatThrownBy(() -> service.save(request, ACCOUNT_ID))
@@ -94,6 +118,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void saveRejectsACardTheSimulatorRefusesToTokenize() {
+    stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
     when(paymentPort.tokenize(any())).thenReturn(Optional.empty());
 
@@ -106,6 +131,7 @@ class PaymentMethodServiceTest {
 
   @Test
   void saveTranslatesAUniqueConstraintRaceIntoADuplicateConflict() {
+    stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
     when(paymentPort.tokenize(any()))
         .thenReturn(Optional.of(new CardTokenizationResult("tok_internal", "Visa", "4242")));

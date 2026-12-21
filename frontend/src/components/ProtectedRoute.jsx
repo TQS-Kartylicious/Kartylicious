@@ -25,9 +25,9 @@ function ProtectedRoute({ children }) {
   return children
 }
 
-export function AdminRoute({ children }) {
+function RoleRoute({ role, children }) {
   const { token, user, isSessionLoading } = useAuth()
-  const isAllowed = Boolean(token) && !isSessionLoading && user?.role === 'ADMIN'
+  const isAllowed = Boolean(token) && !isSessionLoading && user?.role === role
 
   useEffect(() => {
     if (isSessionLoading) return
@@ -35,10 +35,10 @@ export function AdminRoute({ children }) {
       replacePath('/login')
       return
     }
-    if (user.role !== 'ADMIN') {
+    if (user.role !== role) {
       replacePath('/dashboard')
     }
-  }, [isSessionLoading, token, user])
+  }, [isSessionLoading, token, user, role])
 
   if (!isAllowed) {
     return (
@@ -51,30 +51,12 @@ export function AdminRoute({ children }) {
   return children
 }
 
+export function AdminRoute({ children }) {
+  return <RoleRoute role="ADMIN">{children}</RoleRoute>
+}
+
 export function EndUserRoute({ children }) {
-  const { token, user, isSessionLoading } = useAuth()
-  const isAllowed = Boolean(token) && !isSessionLoading && user?.role === 'END_USER'
-
-  useEffect(() => {
-    if (isSessionLoading) return
-    if (!token || !user) {
-      replacePath('/login')
-      return
-    }
-    if (user.role !== 'END_USER') {
-      replacePath('/dashboard')
-    }
-  }, [isSessionLoading, token, user])
-
-  if (!isAllowed) {
-    return (
-      <div className="screen-loader" role="status">
-        <span className="spinner" aria-hidden="true" />
-        Checking access…
-      </div>
-    )
-  }
-  return children
+  return <RoleRoute role="END_USER">{children}</RoleRoute>
 }
 
 export default ProtectedRoute

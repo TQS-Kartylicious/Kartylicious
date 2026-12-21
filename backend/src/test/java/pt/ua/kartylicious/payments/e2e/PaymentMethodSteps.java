@@ -55,8 +55,8 @@ public class PaymentMethodSteps {
         .click();
   }
 
-  @Then("I see {string}")
-  public void seeMessage(String message) {
+  @Then("the payment page shows {string}")
+  public void paymentPageShows(String message) {
     PlaywrightAssertions.assertThat(
             page().getByText(message, new Page.GetByTextOptions().setExact(true)))
         .isVisible();

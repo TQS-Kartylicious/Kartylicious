@@ -18,6 +18,7 @@ function PaymentSettingsPage() {
   const { token, user, logout } = useAuth()
   const [method, setMethod] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [number, setNumber] = useState('')
@@ -28,12 +29,13 @@ function PaymentSettingsPage() {
   useEffect(() => {
     let isCancelled = false
     setIsLoading(true)
+    setLoadError('')
     getPaymentMethod(token)
       .then((result) => {
         if (!isCancelled) setMethod(result)
       })
       .catch((loadError) => {
-        if (!isCancelled) setError(loadError.message)
+        if (!isCancelled) setLoadError(loadError.message)
       })
       .finally(() => {
         if (!isCancelled) setIsLoading(false)
@@ -95,7 +97,7 @@ function PaymentSettingsPage() {
         <section className="panel payment-settings" aria-labelledby="payment-settings-title">
           <div className="section-head">
             <div>
-              <p className="eyebrow">ACCOUNT</p>
+              <p className="eyebrow">PAYMENT</p>
               <h1 id="payment-settings-title">Payment Settings</h1>
             </div>
             <button
@@ -117,9 +119,9 @@ function PaymentSettingsPage() {
               {message}
             </p>
           )}
-          {error && (
+          {(loadError || error) && (
             <p className="alert alert--error" role="alert">
-              {error}
+              {loadError || error}
             </p>
           )}
 
@@ -127,7 +129,7 @@ function PaymentSettingsPage() {
             <p className="screen-loader" role="status">
               Loading your payment method…
             </p>
-          ) : method ? (
+          ) : loadError ? null : method ? (
             <section className="payment-card" aria-labelledby="saved-payment-title">
               <h2 id="saved-payment-title">Saved payment method</h2>
               <p className="payment-card__brand">

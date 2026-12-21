@@ -212,6 +212,19 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  void schemaLinksPaymentMethodsToAccountsWithAForeignKey() {
+    var constraints =
+        jdbcTemplate.queryForList(
+            """
+            select constraint_name from information_schema.table_constraints
+            where table_name = 'payment_methods' and constraint_type = 'FOREIGN KEY'
+            """,
+            String.class);
+
+    assertThat(constraints).contains("fk_payment_methods_account_id");
+  }
+
+  @Test
   void reportsTheExpiredIndicatorForACardPastItsExpiryMonth() throws Exception {
     var now = Timestamp.from(Instant.now());
     jdbcTemplate.update(

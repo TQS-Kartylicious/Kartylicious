@@ -77,7 +77,7 @@ class CardValidatorTest {
   }
 
   @Test
-  void acceptsThePreviousCurrentAndNextMonthBoundary() {
+  void rejectsThePreviousMonthAndAcceptsCurrentAndNextMonth() {
     assertThatThrownBy(
             () -> validator.validate(new CardDetails("4242424242424242", 11, 2026, "123")))
         .isInstanceOf(InvalidCardDetailsException.class);

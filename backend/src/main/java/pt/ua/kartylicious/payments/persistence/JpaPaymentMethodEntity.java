@@ -2,13 +2,18 @@ package pt.ua.kartylicious.payments.persistence;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
 import pt.ua.kartylicious.payments.PaymentMethod;
+import pt.ua.kartylicious.registration.persistence.JpaUserAccountEntity;
 
 @Entity
 @Table(
@@ -20,6 +25,14 @@ class JpaPaymentMethodEntity {
 
   @Column(name = "account_id", nullable = false)
   private UUID accountId;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(
+      name = "account_id",
+      insertable = false,
+      updatable = false,
+      foreignKey = @ForeignKey(name = "fk_payment_methods_account_id"))
+  private JpaUserAccountEntity account;
 
   @Column(nullable = false, length = 255)
   private String token;
