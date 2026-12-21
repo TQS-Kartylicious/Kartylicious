@@ -59,7 +59,7 @@ export default function MunicipalBusinessKpis() {
 
   return (
     <section className="active-trips municipal-kpis" aria-labelledby="municipal-kpis-title">
-      <h3 id="municipal-kpis-title">Business KPIs</h3>
+      <h2 id="municipal-kpis-title">Business KPIs</h2>
       <p className="municipal-kpis__intro">
         Review service use, maintenance performance and the fleet availability SLA for a chosen
         period.

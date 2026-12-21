@@ -10,6 +10,10 @@ import { useAuth } from '../auth/AuthContext.jsx'
 
 const emptyTicket = { kartId: '', problemDescription: '', priority: 'NORMAL' }
 
+function statusSlug(status) {
+  return String(status || '').toLowerCase()
+}
+
 export default function OperatorMaintenance() {
   const { token, user } = useAuth()
   const [records, setRecords] = useState(null)
@@ -37,12 +41,16 @@ export default function OperatorMaintenance() {
       getFaults('/api/maintenance-tickets', token),
       getManagedHubs(token),
       getFaults('/api/maintenance-technicians', token),
-    ]).then(([reports, tickets, hubs, technicians]) => {
-      if (current) setRecords({ reports, tickets, hubs, technicians })
-    }).catch((loadError) => {
-      if (current) setError(loadError.message)
-    })
-    return () => { current = false }
+    ])
+      .then(([reports, tickets, hubs, technicians]) => {
+        if (current) setRecords({ reports, tickets, hubs, technicians })
+      })
+      .catch((loadError) => {
+        if (current) setError(loadError.message)
+      })
+    return () => {
+      current = false
+    }
   }, [token])
 
   async function applyChange(operation) {
@@ -68,10 +76,13 @@ export default function OperatorMaintenance() {
       return
     }
     applyChange(async () => {
-      const result = await createMaintenanceTicket({
-        ...ticketForm,
-        problemDescription: ticketForm.problemDescription.trim(),
-      }, token)
+      const result = await createMaintenanceTicket(
+        {
+          ...ticketForm,
+          problemDescription: ticketForm.problemDescription.trim(),
+        },
+        token,
+      )
       setTicketForm(emptyTicket)
       return result
     })
@@ -92,158 +103,278 @@ export default function OperatorMaintenance() {
     })
   }
 
-  if (error && !records) return <p className="hub-message hub-message--error" role="alert">{error}</p>
-  if (!records) return <p role="status">Loading maintenance records…</p>
+  if (error && !records) {
+    return (
+      <section className="panel maintenance-panel" aria-labelledby="maintenance-title">
+        <div className="panel__head">
+          <div>
+            <p className="eyebrow">SERVICE OPERATOR</p>
+            <h2 id="maintenance-title">Maintenance</h2>
+          </div>
+        </div>
+        <p className="alert alert--error" role="alert">
+          {error}
+        </p>
+      </section>
+    )
+  }
+  if (!records) {
+    return (
+      <section className="panel maintenance-panel" aria-labelledby="maintenance-title">
+        <div className="panel__head">
+          <div>
+            <p className="eyebrow">SERVICE OPERATOR</p>
+            <h2 id="maintenance-title">Maintenance</h2>
+          </div>
+        </div>
+        <p className="muted" role="status">
+          Loading maintenance records…
+        </p>
+      </section>
+    )
+  }
 
   const karts = records.hubs.flatMap((hub) => hub.karts)
-  const techniciansById = new Map(records.technicians.map((technician) => [technician.id, technician.username]))
+  const techniciansById = new Map(
+    records.technicians.map((technician) => [technician.id, technician.username]),
+  )
 
   return (
-    <section className="operator-maintenance" aria-labelledby="maintenance-title">
-      <h3 id="maintenance-title">Maintenance</h3>
-      {message && <p className="hub-message" role="status">{message}</p>}
-      {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
+    <section className="panel maintenance-panel" aria-labelledby="maintenance-title">
+      <div className="panel__head">
+        <div>
+          <p className="eyebrow">SERVICE OPERATOR</p>
+          <h2 id="maintenance-title">Maintenance</h2>
+        </div>
+      </div>
 
-      <form className="booking-panel maintenance-form" aria-labelledby="ticket-form-title" onSubmit={submitTicket}>
-        <h4 className="booking-panel__heading" id="ticket-form-title">Create maintenance ticket</h4>
-        <label className="maintenance-form__kart">
-          Mini-kart
-          <select
-            value={ticketForm.kartId}
-            onChange={(event) => setTicketForm((current) => ({ ...current, kartId: event.target.value }))}
-            required
-          >
-            <option value="">Choose a mini-kart</option>
-            {karts.map((kart) => <option key={kart.id} value={kart.id}>{kart.id} · {kart.status.replaceAll('_', ' ')}</option>)}
-          </select>
-        </label>
-        <label className="maintenance-form__description">
-          Problem description
+      {message && (
+        <p className="alert alert--success" role="status">
+          {message}
+        </p>
+      )}
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <form
+        className="card form-grid"
+        aria-labelledby="ticket-form-title"
+        noValidate
+        onSubmit={submitTicket}
+      >
+        <h3 id="ticket-form-title">Create maintenance ticket</h3>
+        <div className="form-grid__row">
+          <div className="form-field">
+            <label htmlFor="ticket-kart">Mini-kart</label>
+            <select
+              id="ticket-kart"
+              value={ticketForm.kartId}
+              onChange={(event) =>
+                setTicketForm((current) => ({ ...current, kartId: event.target.value }))
+              }
+              required
+            >
+              <option value="">Choose a mini-kart</option>
+              {karts.map((kart) => (
+                <option key={kart.id} value={kart.id}>
+                  {kart.id} · {kart.status.replaceAll('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-field">
+            <label htmlFor="ticket-priority">Priority</label>
+            <select
+              id="ticket-priority"
+              value={ticketForm.priority}
+              onChange={(event) =>
+                setTicketForm((current) => ({ ...current, priority: event.target.value }))
+              }
+              required
+            >
+              <option value="LOW">Low</option>
+              <option value="NORMAL">Normal</option>
+              <option value="HIGH">High</option>
+              <option value="CRITICAL">Critical</option>
+            </select>
+          </div>
+        </div>
+        <div className="form-field">
+          <label htmlFor="ticket-description">Problem description</label>
           <textarea
+            id="ticket-description"
             value={ticketForm.problemDescription}
-            onChange={(event) => setTicketForm((current) => ({ ...current, problemDescription: event.target.value }))}
+            onChange={(event) =>
+              setTicketForm((current) => ({
+                ...current,
+                problemDescription: event.target.value,
+              }))
+            }
             maxLength={2000}
             rows={3}
           />
-        </label>
-        <label className="maintenance-form__priority">
-          Priority
-          <select
-            value={ticketForm.priority}
-            onChange={(event) => setTicketForm((current) => ({ ...current, priority: event.target.value }))}
-            required
-          >
-            <option value="LOW">Low</option>
-            <option value="NORMAL">Normal</option>
-            <option value="HIGH">High</option>
-            <option value="CRITICAL">Critical</option>
-          </select>
-        </label>
-        <button className="booking-confirm" type="submit" disabled={busy || karts.length === 0}>
-          Create ticket
-        </button>
+        </div>
+        <div className="form-actions">
+          <button className="btn btn--primary" type="submit" disabled={busy || karts.length === 0}>
+            Create ticket
+          </button>
+        </div>
       </form>
 
-      <h3>Fault reports</h3>
-      {records.reports.length === 0 ? <p>No fault reports.</p> : (
-        <ul>
-          {records.reports.map((report) => (
-            <li key={report.id}>
-              <span>{report.kartId} · {report.category}</span>
-              <span>{report.description}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="maintenance-ticket-board">
-        <div className="maintenance-ticket-board__heading">
-          <h3>Maintenance tickets</h3>
-          <span>{records.tickets.length} {records.tickets.length === 1 ? 'ticket' : 'tickets'}</span>
-        </div>
-      {records.tickets.length === 0 ? <p>No maintenance tickets.</p> : (
-        <ul className="maintenance-ticket-list">
-          {records.tickets.map((ticket) => (
-            <li className="maintenance-ticket-card" key={ticket.id}>
-              <div className="maintenance-ticket-card__topline">
-                <div>
-                  <span className="maintenance-ticket-card__kicker">Mini-kart</span>
-                  <h4>{ticket.kartId}</h4>
-                </div>
-                <span className={`maintenance-ticket-card__status maintenance-ticket-card__status--${ticket.status.toLowerCase()}`}>
-                  {ticket.status}
-                </span>
-              </div>
-              {ticket.problemDescription && <p className="maintenance-ticket-card__description">{ticket.problemDescription}</p>}
-              <div className="maintenance-ticket-card__facts">
-                <span><small>Priority</small><strong>{ticket.priority}</strong></span>
-                <span>
-                  <small>SLA deadline</small>
-                  <strong>{ticket.slaDeadline
-                    ? <time dateTime={ticket.slaDeadline}>{new Date(ticket.slaDeadline).toLocaleString()}</time>
-                    : 'Not set'}</strong>
-                </span>
-                {ticket.assignedTechnicianId && (
-                  <span>
-                    <small>Technician</small>
-                    <strong>{techniciansById.get(ticket.assignedTechnicianId) || 'Assigned operator'}</strong>
-                  </span>
-                )}
-              </div>
-              {ticket.status.toUpperCase() === 'OPEN' && (
-                <div className="maintenance-ticket-action">
-                  <label>
-                    Assign technician
-                    <select
-                      value={technicianSelections[ticket.id] || ''}
-                      onChange={(event) => setTechnicianSelections((current) => ({
-                        ...current,
-                        [ticket.id]: event.target.value,
-                      }))}
-                      required
+      <div className="maintenance-grid">
+        <section className="maintenance-column" aria-labelledby="fault-reports-title">
+          <div className="section-subhead">
+            <h3 id="fault-reports-title">Fault reports</h3>
+            <span className="count-chip">{records.reports.length}</span>
+          </div>
+          {records.reports.length === 0 ? (
+            <p className="muted">No fault reports.</p>
+          ) : (
+            <ul className="ticket-list">
+              {records.reports.map((report) => (
+                <li className="report-card" key={report.id}>
+                  <div className="report-card__top">
+                    <strong>{report.kartId}</strong>
+                    <span
+                      className={`status-pill status-pill--${report.category === 'CRITICAL' ? 'critical' : 'normal'}`}
                     >
-                      <option value="">Choose a technician</option>
-                      {records.technicians.map((technician) => (
-                        <option key={technician.id} value={technician.id}>{technician.username}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    className="kart-select"
-                    type="button"
-                    disabled={busy || !technicianSelections[ticket.id]}
-                    onClick={() => applyChange(() => assignMaintenanceTicket(
-                      ticket.id,
-                      technicianSelections[ticket.id],
-                      token,
-                    ))}
-                  >
-                    Assign
-                  </button>
-                </div>
-              )}
-              {ticket.status.toUpperCase() === 'ASSIGNED'
-                && (!user?.id || user.id === ticket.assignedTechnicianId) && (
-                <form className="maintenance-ticket-action" onSubmit={(event) => submitResolution(event, ticket)}>
-                  <label>
-                    Resolution description
-                    <textarea
-                      value={resolutionDescriptions[ticket.id] || ''}
-                      onChange={(event) => setResolutionDescriptions((current) => ({
-                        ...current,
-                        [ticket.id]: event.target.value,
-                      }))}
-                      maxLength={2000}
-                      rows={2}
-                    />
-                  </label>
-                  <button className="kart-select" type="submit" disabled={busy}>Close ticket</button>
-                </form>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                      {report.category}
+                    </span>
+                  </div>
+                  <p className="muted">{report.description}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="maintenance-column" aria-labelledby="maintenance-tickets-title">
+          <div className="section-subhead">
+            <h3 id="maintenance-tickets-title">Maintenance tickets</h3>
+            <span className="count-chip">
+              {records.tickets.length} {records.tickets.length === 1 ? 'ticket' : 'tickets'}
+            </span>
+          </div>
+          {records.tickets.length === 0 ? (
+            <p className="muted">No maintenance tickets.</p>
+          ) : (
+            <ul className="ticket-list">
+              {records.tickets.map((ticket) => (
+                <li className="ticket-card" key={ticket.id}>
+                  <div className="ticket-card__top">
+                    <div>
+                      <span className="ticket-card__kicker">Mini-kart</span>
+                      <h4>{ticket.kartId}</h4>
+                    </div>
+                    <span className={`status-pill status-pill--${statusSlug(ticket.status)}`}>
+                      {ticket.status}
+                    </span>
+                  </div>
+
+                  {ticket.problemDescription && (
+                    <p className="ticket-card__description">{ticket.problemDescription}</p>
+                  )}
+
+                  <dl className="ticket-card__facts">
+                    <div>
+                      <dt>Priority</dt>
+                      <dd>{ticket.priority}</dd>
+                    </div>
+                    <div>
+                      <dt>SLA deadline</dt>
+                      <dd>
+                        {ticket.slaDeadline ? (
+                          <time dateTime={ticket.slaDeadline}>
+                            {new Date(ticket.slaDeadline).toLocaleString()}
+                          </time>
+                        ) : (
+                          'Not set'
+                        )}
+                      </dd>
+                    </div>
+                    {ticket.assignedTechnicianId && (
+                      <div>
+                        <dt>Technician</dt>
+                        <dd>
+                          {techniciansById.get(ticket.assignedTechnicianId) ||
+                            'Assigned operator'}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  {ticket.status.toUpperCase() === 'OPEN' && (
+                    <div className="ticket-card__action">
+                      <div className="form-field">
+                        <label htmlFor={`assign-${ticket.id}`}>Assign technician</label>
+                        <select
+                          id={`assign-${ticket.id}`}
+                          value={technicianSelections[ticket.id] || ''}
+                          onChange={(event) =>
+                            setTechnicianSelections((current) => ({
+                              ...current,
+                              [ticket.id]: event.target.value,
+                            }))
+                          }
+                          required
+                        >
+                          <option value="">Choose a technician</option>
+                          {records.technicians.map((technician) => (
+                            <option key={technician.id} value={technician.id}>
+                              {technician.username}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        className="btn btn--primary btn--sm"
+                        type="button"
+                        disabled={busy || !technicianSelections[ticket.id]}
+                        onClick={() =>
+                          applyChange(() =>
+                            assignMaintenanceTicket(ticket.id, technicianSelections[ticket.id], token),
+                          )
+                        }
+                      >
+                        Assign
+                      </button>
+                    </div>
+                  )}
+
+                  {ticket.status.toUpperCase() === 'ASSIGNED' &&
+                    (!user?.id || user.id === ticket.assignedTechnicianId) && (
+                      <form
+                        className="ticket-card__action"
+                        onSubmit={(event) => submitResolution(event, ticket)}
+                      >
+                        <div className="form-field">
+                          <label htmlFor={`resolution-${ticket.id}`}>Resolution description</label>
+                          <textarea
+                            id={`resolution-${ticket.id}`}
+                            value={resolutionDescriptions[ticket.id] || ''}
+                            onChange={(event) =>
+                              setResolutionDescriptions((current) => ({
+                                ...current,
+                                [ticket.id]: event.target.value,
+                              }))
+                            }
+                            maxLength={2000}
+                            rows={2}
+                          />
+                        </div>
+                        <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>
+                          Close ticket
+                        </button>
+                      </form>
+                    )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </section>
   )
