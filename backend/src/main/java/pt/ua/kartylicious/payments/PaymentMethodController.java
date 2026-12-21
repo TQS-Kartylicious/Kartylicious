@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -62,5 +63,13 @@ public class PaymentMethodController {
         .eTag(updated.etag())
         .cacheControl(CacheControl.noStore())
         .body(paymentMethodService.toResponse(updated));
+  }
+
+  @DeleteMapping
+  public ResponseEntity<Void> delete(
+      @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+      @AuthenticationPrincipal Jwt jwt) {
+    paymentMethodService.delete(UUID.fromString(jwt.getSubject()), ifMatch);
+    return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
   }
 }

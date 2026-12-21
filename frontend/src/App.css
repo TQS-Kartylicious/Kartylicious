@@ -2062,6 +2062,27 @@
   font-size: 0.9rem;
 }
 
+.payment-removal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-bg);
+}
+
+.payment-removal h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.payment-removal p {
+  margin: 0;
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
 .payment-settings input {
   padding: 0.6rem 0.75rem;
   border: 1.5px solid var(--color-border-strong);

@@ -36,3 +36,18 @@ export async function replacePaymentMethod(card, etag, token) {
   if (!response.ok) throw new Error(body.message || 'We could not update your payment method.')
   return { method: body, etag: response.headers.get('ETag') }
 }
+
+export async function removePaymentMethod(etag, token) {
+  const response = await apiFetch(
+    '/api/me/payment-method',
+    {
+      method: 'DELETE',
+      headers: { 'If-Match': etag || '' },
+    },
+    token,
+  )
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(body.message || 'We could not remove your payment method.')
+  }
+}

@@ -71,6 +71,18 @@ public class SimulatedPaymentAdapter implements PaymentPort {
             digits.substring(digits.length() - 4)));
   }
 
+  @Override
+  public void removeToken(String paymentToken) {
+    if (paymentToken == null) {
+      return;
+    }
+    try {
+      jdbc.update("delete from simulated_payment_tokens where token = ?", paymentToken);
+    } catch (DataAccessException exception) {
+      throw new PaymentServiceUnavailableException(exception);
+    }
+  }
+
   private boolean hasValidDetails(CardDetails details) {
     var month = details.expiryMonth();
     var year = details.expiryYear();

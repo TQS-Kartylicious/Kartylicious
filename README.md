@@ -107,6 +107,13 @@ from the JWT, never a request-supplied user ID.
   returns `412` with
   `{"message":"Your payment method has changed. Please refresh and try again."}`.
   Same-card renewal updates the expiry and token in place.
+- `DELETE /api/me/payment-method` removes the saved card and its reusable
+  simulator token and requires `If-Match` set to the card's current `ETag`. It
+  returns `204` with no body, removes the card even when it is expired or while
+  a reservation or ride is active, preserves authorization and settlement
+  records, and retains no card history. A missing `If-Match` returns `428`; a
+  stale `ETag`, including after delete and recreate, returns `412` with
+  `{"message":"Your payment method has changed. Please refresh and try again."}`.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
 Both the Payment Settings form and the backend validate the card number,
@@ -120,6 +127,11 @@ read and the saved-card view marks an aged-out card as `Expired`. While editing
 a saved card, the page keeps showing the masked current card above blank
 replacement fields; Cancel clears the inputs without changing the saved card,
 and a successful Update clears the inputs and shows “Payment method updated.”.
+The saved-card view offers removal of any saved card, including an expired one.
+Removal asks “Remove payment method?” with “You will need to add a payment
+method before making a new reservation or starting an immediate ride.” Cancel
+keeps the card; Remove clears it, shows “Payment method removed.” and returns
+to the empty state, which remains after a refresh.
 
 ### Synthetic card catalogue
 

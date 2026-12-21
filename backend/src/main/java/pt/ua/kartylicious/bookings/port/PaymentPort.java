@@ -7,6 +7,8 @@ import java.util.UUID;
 public interface PaymentPort {
   Optional<CardTokenizationResult> tokenize(CardDetails details);
 
+  void removeToken(String paymentToken);
+
   boolean authorizeSecurityDeposit(UUID userId, UUID operationId);
 
   DepositAuthorizationOutcome authorizeSecurityDeposit(

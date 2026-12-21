@@ -107,6 +107,27 @@ public class PaymentMethodService {
     }
   }
 
+  @Transactional
+  public void delete(UUID accountId, String expectedEtag) {
+    if (expectedEtag == null || expectedEtag.isBlank()) {
+      throw new PaymentMethodPreconditionRequiredException();
+    }
+    userAccountRepository.lockById(accountId).orElseThrow();
+    var existing =
+        repository
+            .findByAccountId(accountId)
+            .orElseThrow(PaymentMethodPreconditionFailedException::new);
+    if (!existing.etag().equals(normalizeEtag(expectedEtag))) {
+      throw new PaymentMethodPreconditionFailedException();
+    }
+    try {
+      repository.delete(existing);
+    } catch (PaymentMethodConflictException exception) {
+      throw new PaymentMethodPreconditionFailedException();
+    }
+    paymentPort.removeToken(existing.token());
+  }
+
   private static String normalizeEtag(String etag) {
     var value = etag.trim();
     if (value.startsWith("W/")) {

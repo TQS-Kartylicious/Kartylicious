@@ -8,4 +8,6 @@ public interface PaymentMethodRepository {
   Optional<PaymentMethod> findByAccountId(UUID accountId);
 
   PaymentMethod save(PaymentMethod method);
+
+  void delete(PaymentMethod method);
 }

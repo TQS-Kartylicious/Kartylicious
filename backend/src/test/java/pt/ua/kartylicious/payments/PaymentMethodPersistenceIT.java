@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -85,6 +87,8 @@ class PaymentMethodPersistenceIT {
     jdbcTemplate.update("delete from payment_authorizations");
     jdbcTemplate.update("delete from simulated_payment_tokens");
     jdbcTemplate.update("delete from payment_methods");
+    jdbcTemplate.update("delete from rides");
+    jdbcTemplate.update("delete from bookings");
     saveAccount(END_USER, "payment-end-user", UserRole.END_USER);
     saveAccount(OTHER_USER, "payment-other-user", UserRole.END_USER);
     saveAccount(OPERATOR, "payment-operator", UserRole.OPERATOR);
@@ -711,6 +715,262 @@ class PaymentMethodPersistenceIT {
         .andExpect(status().isForbidden());
 
     assertThat(count("payment_methods")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteReturnsNoContentRemovesTheCardAndTokenAndAllowsRecreation() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var originalToken = tokenFor(END_USER);
+
+    mockMvc
+        .perform(
+            delete("/api/me/payment-method")
+                .header("Authorization", bearer(END_USER))
+                .header("If-Match", originalEtag))
+        .andExpect(status().isNoContent())
+        .andExpect(header().string("Cache-Control", "no-store"));
+
+    assertThat(count("payment_methods")).isZero();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from simulated_payment_tokens where token = ?",
+                Integer.class,
+                originalToken))
+        .isZero();
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isNoContent());
+
+    var recreated = createCard(END_USER, "5555 5555 5555 4444", 11, 2031, "456");
+    assertThat(recreated).isNotEqualTo(originalEtag);
+    assertThat(count("payment_methods")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deletePreservesAuthorizationAndSettlementRecords() throws Exception {
+    var etag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var token = tokenFor(END_USER);
+    var settledOperation = UUID.randomUUID();
+    var releasedOperation = UUID.randomUUID();
+    var rideId = UUID.randomUUID();
+    assertThat(paymentPort.authorizeSecurityDeposit(END_USER, settledOperation, token))
+        .isEqualTo(DepositAuthorizationOutcome.AUTHORIZED);
+    assertThat(paymentPort.authorizeSecurityDeposit(END_USER, releasedOperation, token))
+        .isEqualTo(DepositAuthorizationOutcome.AUTHORIZED);
+    assertThat(paymentPort.captureFinalCharge(
+            END_USER, settledOperation, rideId, new BigDecimal("7.00")))
+        .isTrue();
+    paymentPort.releaseSecurityDeposit(END_USER, releasedOperation);
+
+    deleteCard(END_USER, etag).andExpect(status().isNoContent());
+
+    assertThat(count("payment_methods")).isZero();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from simulated_payment_tokens where token = ?",
+                Integer.class,
+                token))
+        .isZero();
+    assertThat(jdbcTemplate.queryForObject(
+            "select status from payment_authorizations where operation_id = ?",
+            String.class,
+            settledOperation))
+        .isEqualTo("SETTLED");
+    assertThat(jdbcTemplate.queryForObject(
+            "select status from payment_authorizations where operation_id = ?",
+            String.class,
+            releasedOperation))
+        .isEqualTo("RELEASED");
+    assertThat(jdbcTemplate.queryForObject(
+            "select amount from payment_settlements where ride_id = ?",
+            BigDecimal.class,
+            rideId))
+        .isEqualByComparingTo("7.00");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteIsAllowedDuringAnActiveReservationOrRideAndPreservesThem() throws Exception {
+    var etag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var now = Timestamp.from(Instant.now());
+    var bookingId = UUID.randomUUID();
+    var rideId = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        insert into bookings (id, user_id, hub_id, kart_id, starts_at, ends_at, status)
+        values (?, ?, 'central-square', 'K-101', ?, ?, 'ACTIVE')
+        """,
+        bookingId,
+        END_USER,
+        Timestamp.from(Instant.now().plusSeconds(60)),
+        Timestamp.from(Instant.now().plusSeconds(3600)));
+    jdbcTemplate.update(
+        """
+        insert into rides (id, user_id, hub_id, kart_id, started_at, status)
+        values (?, ?, 'central-square', 'K-101', ?, 'ACTIVE')
+        """,
+        rideId,
+        END_USER,
+        now);
+
+    deleteCard(END_USER, etag).andExpect(status().isNoContent());
+
+    assertThat(count("payment_methods")).isZero();
+    assertThat(count("bookings where id = '" + bookingId + "'")).isEqualTo(1);
+    assertThat(count("rides where id = '" + rideId + "'")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteAllowsRemovingAnExpiredCard() throws Exception {
+    var id = UUID.randomUUID();
+    var now = Timestamp.from(Instant.now());
+    jdbcTemplate.update(
+        """
+        insert into payment_methods
+          (id, account_id, token, brand, last_four_digits, expiry_month, expiry_year,
+           version, created_at, updated_at)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        id, END_USER, "tok_expired", "Visa", "4242", 1, 2020, 0L, now, now);
+    jdbcTemplate.update(
+        "insert into simulated_payment_tokens (token, outcome, created_at) values (?, ?, ?)",
+        "tok_expired",
+        "AUTHORIZED",
+        now);
+    var etag = "\"" + id + "-0\"";
+
+    deleteCard(END_USER, etag).andExpect(status().isNoContent());
+
+    assertThat(count("payment_methods")).isZero();
+    assertThat(count("simulated_payment_tokens")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRequiresIfMatchAndRejectsStaleEtags() throws Exception {
+    deleteCard(END_USER, null)
+        .andExpect(status().is(428))
+        .andExpect(jsonPath("$.message").value("An If-Match header is required."));
+
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().isOk());
+
+    deleteCard(END_USER, originalEtag)
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(
+            jsonPath("$.message")
+                .value("Your payment method has changed. Please refresh and try again."));
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4444"));
+
+    deleteCard(END_USER, originalEtag).andExpect(status().isPreconditionFailed());
+    assertThat(count("payment_methods")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRejectsAStaleEtagAfterDeleteAndRecreate() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    deleteCard(END_USER, originalEtag).andExpect(status().isNoContent());
+
+    var recreatedEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+
+    deleteCard(END_USER, originalEtag)
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(
+            jsonPath("$.message")
+                .value("Your payment method has changed. Please refresh and try again."));
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"));
+
+    deleteCard(END_USER, recreatedEtag).andExpect(status().isNoContent());
+    assertThat(count("payment_methods")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRejectsUnauthenticatedAndNonEndUserAccess() throws Exception {
+    var etag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+
+    mockMvc
+        .perform(delete("/api/me/payment-method").header("If-Match", etag))
+        .andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(
+            delete("/api/me/payment-method")
+                .header("Authorization", bearer(OPERATOR))
+                .header("If-Match", etag))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(
+            delete("/api/me/payment-method")
+                .header("Authorization", bearer(ADMIN))
+                .header("If-Match", etag))
+        .andExpect(status().isForbidden());
+
+    assertThat(count("payment_methods")).isEqualTo(1);
+    assertThat(tokenFor(END_USER)).startsWith("tok_");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteScopesAccessToTheAuthenticatedAccount() throws Exception {
+    var endUserEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var otherUserEtag = createCard(OTHER_USER, "5555 5555 5555 4444", 11, 2031, "456");
+
+    deleteCard(OTHER_USER, endUserEtag).andExpect(status().isPreconditionFailed());
+
+    assertThat(count("payment_methods")).isEqualTo(2);
+    assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
+    assertThat(count("payment_methods where account_id = '" + OTHER_USER + "'")).isEqualTo(1);
+
+    deleteCard(OTHER_USER, otherUserEtag).andExpect(status().isNoContent());
+    assertThat(count("payment_methods where account_id = '" + OTHER_USER + "'")).isZero();
+    assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void repositoryRejectsAStaleVersionOnDeleteThroughThePortContract() throws Exception {
+    createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var existing = paymentMethodRepository.findByAccountId(END_USER).orElseThrow();
+    var stale =
+        new PaymentMethod(
+            existing.id(),
+            existing.accountId(),
+            existing.token(),
+            existing.brand(),
+            existing.lastFourDigits(),
+            existing.expiryMonth(),
+            existing.expiryYear(),
+            existing.version() + 1,
+            existing.createdAt(),
+            existing.updatedAt());
+
+    assertThatThrownBy(() -> paymentMethodRepository.delete(stale))
+        .isInstanceOf(PaymentMethodConflictException.class);
+
+    assertThat(paymentMethodRepository.findByAccountId(END_USER)).isPresent();
+  }
+
+  private ResultActions deleteCard(UUID userId, String etag) throws Exception {
+    var request =
+        delete("/api/me/payment-method").header("Authorization", bearer(userId));
+    if (etag != null) {
+      request.header("If-Match", etag);
+    }
+    return mockMvc.perform(request);
   }
 
   private String createCard(UUID userId, String number, int month, int year, String cvc)

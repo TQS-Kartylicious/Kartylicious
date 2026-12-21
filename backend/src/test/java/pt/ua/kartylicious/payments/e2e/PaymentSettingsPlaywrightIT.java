@@ -422,6 +422,169 @@ class PaymentSettingsPlaywrightIT {
     }
   }
 
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void endUserConfirmsRemovalAndSeesEmptyStateAfterRefresh() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Remove payment method?", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "You will need to add a payment method before making a new reservation"
+                      + " or starting an immediate ride.",
+                  new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Payment method removed.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No payment method saved.")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).hasCount(0);
+      PlaywrightAssertions.assertThat(
+              page.getByText("Remove payment method?", new Page.GetByTextOptions().setExact(true)))
+          .hasCount(0);
+
+      page.reload();
+      PlaywrightAssertions.assertThat(page.getByText("No payment method saved.")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Saved payment method")).hasCount(0);
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void cancelRemovalPreservesTheSavedCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel").setExact(true))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Remove payment method?", new Page.GetByTextOptions().setExact(true)))
+          .hasCount(0);
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+
+      page.reload();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No payment method saved.")).hasCount(0);
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void staleRemovalShowsRefreshMessageAndPreservesTheCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+      var ifMatchSeen = new AtomicBoolean();
+      page.route(
+          "**/api/me/payment-method",
+          route -> {
+            if ("DELETE".equals(route.request().method())) {
+              ifMatchSeen.set(
+                  route.request().headers().containsKey("if-match")
+                      || route.request().headers().containsKey("If-Match"));
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(412)
+                      .setContentType("application/json")
+                      .setBody(
+                          "{\"message\":\"Your payment method has changed."
+                              + " Please refresh and try again.\"}"));
+            } else {
+              route.resume();
+            }
+          });
+
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Your payment method has changed. Please refresh and try again.",
+                  new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Payment method removed.")).hasCount(0);
+      assertThat(ifMatchSeen.get()).isTrue();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void expiredCardCanBeRemovedWithIfMatch() {
+    try (var page = browser.newPage()) {
+      var ifMatchSeen = new AtomicBoolean();
+      page.route(
+          "**/api/me/payment-method",
+          route -> {
+            if ("GET".equals(route.request().method())) {
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(200)
+                      .setHeaders(java.util.Map.of("ETag", "\"expired-card-0\""))
+                      .setContentType("application/json")
+                      .setBody(
+                          "{\"brand\":\"Visa\",\"lastFourDigits\":\"4242\","
+                              + "\"expiryMonth\":1,\"expiryYear\":2020,\"expired\":true}"));
+            } else if ("DELETE".equals(route.request().method())) {
+              var headers = route.request().headers();
+              var ifMatch =
+                  headers.containsKey("if-match")
+                      ? headers.get("if-match")
+                      : headers.get("If-Match");
+              ifMatchSeen.set("\"expired-card-0\"".equals(ifMatch));
+              route.fulfill(new Route.FulfillOptions().setStatus(204));
+            } else {
+              route.resume();
+            }
+          });
+      openPaymentSettings(page);
+
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(
+              page.getByText("Expired", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Payment method removed.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("No payment method saved.")).isVisible();
+      assertThat(ifMatchSeen.get()).isTrue();
+    }
+  }
+
   private void saveCard(Page page, String number, String expiry, String cvc) {
     page.getByLabel("Card number").fill(number);
     page.getByLabel("Expiry date").fill(expiry);

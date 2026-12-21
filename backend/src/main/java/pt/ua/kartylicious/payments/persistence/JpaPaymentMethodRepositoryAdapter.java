@@ -38,4 +38,19 @@ public class JpaPaymentMethodRepositoryAdapter implements PaymentMethodRepositor
     }
     return repository.saveAndFlush(new JpaPaymentMethodEntity(method)).toPaymentMethod();
   }
+
+  @Override
+  public void delete(PaymentMethod method) {
+    var entity =
+        repository.findById(method.id()).orElseThrow(PaymentMethodConflictException::new);
+    if (method.version() != entity.toPaymentMethod().version()) {
+      throw new PaymentMethodConflictException();
+    }
+    try {
+      repository.delete(entity);
+      repository.flush();
+    } catch (OptimisticLockingFailureException exception) {
+      throw new PaymentMethodConflictException();
+    }
+  }
 }

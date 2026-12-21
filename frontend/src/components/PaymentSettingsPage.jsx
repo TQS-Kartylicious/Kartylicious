@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   getPaymentMethod,
+  removePaymentMethod,
   replacePaymentMethod,
   savePaymentMethod,
 } from '../api/paymentMethodsApi.js'
@@ -85,6 +86,7 @@ function PaymentSettingsPage() {
   const [method, setMethod] = useState(null)
   const [etag, setEtag] = useState(null)
   const [isEditing, setIsEditing] = useState(false)
+  const [isConfirmingRemoval, setIsConfirmingRemoval] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -93,7 +95,9 @@ function PaymentSettingsPage() {
   const [expiry, setExpiry] = useState('')
   const [cvc, setCvc] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  const [isRemoving, setIsRemoving] = useState(false)
   const savingRef = useRef(false)
+  const removingRef = useRef(false)
 
   useEffect(() => {
     let isCancelled = false
@@ -139,6 +143,42 @@ function PaymentSettingsPage() {
     setError('')
     setMessage('')
     setIsEditing(false)
+  }
+
+  function handleRequestRemoval() {
+    clearInputs()
+    setError('')
+    setMessage('')
+    setIsConfirmingRemoval(true)
+  }
+
+  function handleCancelRemoval() {
+    setError('')
+    setMessage('')
+    setIsConfirmingRemoval(false)
+  }
+
+  async function handleRemove() {
+    if (removingRef.current || isRemoving) return
+    removingRef.current = true
+    setIsRemoving(true)
+    setError('')
+    setMessage('')
+    try {
+      await removePaymentMethod(etag, token)
+      setMethod(null)
+      setEtag(null)
+      setIsEditing(false)
+      setIsConfirmingRemoval(false)
+      clearInputs()
+      setMessage('Payment method removed.')
+    } catch (removeError) {
+      setError(removeError.message)
+      setIsConfirmingRemoval(false)
+    } finally {
+      removingRef.current = false
+      setIsRemoving(false)
+    }
   }
 
   async function handleSubmit(event) {
@@ -259,7 +299,7 @@ function PaymentSettingsPage() {
                       <span className="status-pill status-pill--critical">Expired</span>
                     )}
                   </section>
-                  {!isEditing && (
+                  {!isEditing && !isConfirmingRemoval && (
                     <div className="form-actions">
                       <button
                         className="btn btn--primary"
@@ -268,7 +308,47 @@ function PaymentSettingsPage() {
                       >
                         Update payment method
                       </button>
+                      <button
+                        className="btn btn--ghost"
+                        type="button"
+                        onClick={handleRequestRemoval}
+                      >
+                        Remove payment method
+                      </button>
                     </div>
+                  )}
+                  {!isEditing && isConfirmingRemoval && (
+                    <section
+                      className="payment-removal"
+                      role="alertdialog"
+                      aria-labelledby="remove-payment-title"
+                      aria-describedby="remove-payment-warning"
+                    >
+                      <h2 id="remove-payment-title">Remove payment method?</h2>
+                      <p id="remove-payment-warning">
+                        You will need to add a payment method before making a new reservation or
+                        starting an immediate ride.
+                      </p>
+                      <div className="form-actions">
+                        <button
+                          className="btn btn--ghost"
+                          type="button"
+                          onClick={handleCancelRemoval}
+                          disabled={isRemoving}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          className="btn btn--danger"
+                          type="button"
+                          onClick={handleRemove}
+                          disabled={isRemoving}
+                          aria-busy={isRemoving}
+                        >
+                          {isRemoving ? 'Removing…' : 'Remove'}
+                        </button>
+                      </div>
+                    </section>
                   )}
                 </>
               ) : (

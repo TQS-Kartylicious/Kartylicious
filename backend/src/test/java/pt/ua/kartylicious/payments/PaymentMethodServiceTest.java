@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
@@ -392,6 +394,105 @@ class PaymentMethodServiceTest {
     assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, existing.etag()))
         .isInstanceOf(PaymentMethodPreconditionFailedException.class)
         .hasMessage("Your payment method has changed. Please refresh and try again.");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRequiresAnIfMatchEtag() {
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, null))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, ""))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, "   "))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+
+    verifyNoInteractions(userAccountRepository, repository, paymentPort);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteLocksTheAccountThenRemovesTheCardAndReusableToken() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+
+    service.delete(ACCOUNT_ID, existing.etag());
+
+    var order = inOrder(userAccountRepository, repository, paymentPort);
+    order.verify(userAccountRepository).lockById(ACCOUNT_ID);
+    order.verify(repository).findByAccountId(ACCOUNT_ID);
+    order.verify(repository).delete(existing);
+    order.verify(paymentPort).removeToken(existing.token());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteAllowsAnExpiredCardToBeRemoved() {
+    stubLockedAccount();
+    var expired = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(expired));
+
+    service.delete(ACCOUNT_ID, expired.etag());
+
+    verify(repository).delete(expired);
+    verify(paymentPort).removeToken(expired.token());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteAcceptsQuotedAndWeakIfMatchEtags() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+
+    service.delete(ACCOUNT_ID, "\"" + existing.etag() + "\"");
+    service.delete(ACCOUNT_ID, "W/\"" + existing.etag() + "\"");
+
+    verify(repository, org.mockito.Mockito.times(2)).delete(existing);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRejectsAStaleEtagWithoutRemovingTheCardOrToken() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, "stale-etag"))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class)
+        .hasMessage("Your payment method has changed. Please refresh and try again.");
+
+    verify(repository, never()).delete(any());
+    verify(paymentPort, never()).removeToken(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteRejectsWhenNoCardIsSaved() {
+    stubLockedAccount();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, "any-etag"))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class)
+        .hasMessage("Your payment method has changed. Please refresh and try again.");
+
+    verify(repository, never()).delete(any());
+    verify(paymentPort, never()).removeToken(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void deleteTranslatesAConcurrentConflictIntoAPreconditionFailure() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    doThrow(new PaymentMethodConflictException()).when(repository).delete(existing);
+
+    assertThatThrownBy(() -> service.delete(ACCOUNT_ID, existing.etag()))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class)
+        .hasMessage("Your payment method has changed. Please refresh and try again.");
+
+    verify(paymentPort, never()).removeToken(any());
   }
 
   private PaymentMethodRequest validRequest() {
