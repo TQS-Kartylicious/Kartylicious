@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(basePackageClasses = PaymentMethodController.class)
+@RestControllerAdvice(assignableTypes = PaymentMethodController.class)
 public class PaymentMethodPersistenceExceptionHandler {
 
   @ExceptionHandler(DataAccessException.class)
@@ -17,6 +17,9 @@ public class PaymentMethodPersistenceExceptionHandler {
   public ResponseEntity<Map<String, String>> persistenceFailure(DataAccessException exception) {
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
         .cacheControl(CacheControl.noStore())
-        .body(Map.of("message", "We could not save your payment method. Please try again."));
+        .body(
+            Map.of(
+                "message",
+                "We could not process your payment method right now. Please try again."));
   }
 }

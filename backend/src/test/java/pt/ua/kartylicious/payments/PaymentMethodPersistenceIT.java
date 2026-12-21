@@ -1,6 +1,7 @@
 package pt.ua.kartylicious.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
@@ -40,6 +41,8 @@ import pt.ua.kartylicious.bookings.port.CardDetails;
 import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
+import pt.ua.kartylicious.payments.port.PaymentMethodConflictException;
+import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -65,6 +68,7 @@ class PaymentMethodPersistenceIT {
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private JwtEncoder jwtEncoder;
   @Autowired private UserAccountRepository userAccountRepository;
+  @Autowired private PaymentMethodRepository paymentMethodRepository;
   @MockitoSpyBean private PaymentPort paymentPort;
 
   @DynamicPropertySource
@@ -506,24 +510,27 @@ class PaymentMethodPersistenceIT {
     var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
     var originalToken = tokenFor(END_USER);
 
-    replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
-        .andExpect(status().isOk())
-        .andExpect(header().exists("ETag"))
-        .andExpect(header().string("Cache-Control", "no-store"))
-        .andExpect(jsonPath("$.brand").value("Mastercard"))
-        .andExpect(jsonPath("$.lastFourDigits").value("4444"))
-        .andExpect(jsonPath("$.expiryMonth").value(11))
-        .andExpect(jsonPath("$.expiryYear").value(2031))
-        .andExpect(jsonPath("$.expired").value(false))
-        .andExpect(jsonPath("$.token").doesNotExist())
-        .andExpect(jsonPath("$.number").doesNotExist())
-        .andExpect(jsonPath("$.cvc").doesNotExist());
+    var result =
+        replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+            .andExpect(status().isOk())
+            .andExpect(header().exists("ETag"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.brand").value("Mastercard"))
+            .andExpect(jsonPath("$.lastFourDigits").value("4444"))
+            .andExpect(jsonPath("$.expiryMonth").value(11))
+            .andExpect(jsonPath("$.expiryYear").value(2031))
+            .andExpect(jsonPath("$.expired").value(false))
+            .andExpect(jsonPath("$.token").doesNotExist())
+            .andExpect(jsonPath("$.number").doesNotExist())
+            .andExpect(jsonPath("$.cvc").doesNotExist())
+            .andReturn();
 
     var row =
         jdbcTemplate.queryForMap(
             "select id, version from payment_methods where account_id = ?", END_USER);
     var refreshedEtag = "\"" + row.get("id") + "-" + row.get("version") + "\"";
     assertThat(refreshedEtag).isNotEqualTo(originalEtag);
+    assertThat(result.getResponse().getHeader("ETag")).isEqualTo(refreshedEtag);
     assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
     assertThat(tokenFor(END_USER)).isNotEqualTo(originalToken);
 
@@ -533,6 +540,31 @@ class PaymentMethodPersistenceIT {
         .andExpect(header().string("ETag", refreshedEtag))
         .andExpect(jsonPath("$.brand").value("Mastercard"))
         .andExpect(jsonPath("$.lastFourDigits").value("4444"));
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void repositoryRejectsAStaleVersionThroughThePortContract() throws Exception {
+    createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var existing = paymentMethodRepository.findByAccountId(END_USER).orElseThrow();
+    var stale =
+        new PaymentMethod(
+            existing.id(),
+            existing.accountId(),
+            "tok_stale",
+            "Visa",
+            "9999",
+            12,
+            2030,
+            existing.version() + 1,
+            existing.createdAt(),
+            existing.updatedAt());
+
+    assertThatThrownBy(() -> paymentMethodRepository.save(stale))
+        .isInstanceOf(PaymentMethodConflictException.class);
+
+    assertThat(paymentMethodRepository.findByAccountId(END_USER).orElseThrow().lastFourDigits())
+        .isEqualTo("4242");
   }
 
   @Test

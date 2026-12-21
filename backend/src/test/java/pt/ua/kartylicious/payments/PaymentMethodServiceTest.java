@@ -21,10 +21,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.OptimisticLockingFailureException;
 import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
+import pt.ua.kartylicious.payments.port.PaymentMethodConflictException;
 import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
@@ -280,10 +280,30 @@ class PaymentMethodServiceTest {
   void replaceRequiresAnIfMatchEtag() {
     assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, null))
         .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, ""))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, "   "))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
 
     verify(userAccountRepository, never()).lockById(any());
     verify(paymentPort, never()).tokenize(any());
     verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceAcceptsQuotedAndWeakIfMatchEtags() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_new", "Mastercard", "4444")));
+    when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    assertThat(service.replace(replacementRequest(), ACCOUNT_ID, "\"" + existing.etag() + "\""))
+        .isNotNull();
+    assertThat(service.replace(replacementRequest(), ACCOUNT_ID, "W/\"" + existing.etag() + "\""))
+        .isNotNull();
   }
 
   @Test
@@ -367,7 +387,7 @@ class PaymentMethodServiceTest {
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
     when(paymentPort.tokenize(any()))
         .thenReturn(Optional.of(new CardTokenizationResult("tok_new", "Visa", "4242")));
-    when(repository.save(any())).thenThrow(new OptimisticLockingFailureException("stale"));
+    when(repository.save(any())).thenThrow(new PaymentMethodConflictException());
 
     assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, existing.etag()))
         .isInstanceOf(PaymentMethodPreconditionFailedException.class)

@@ -11,6 +11,7 @@ import com.microsoft.playwright.Route;
 import com.microsoft.playwright.assertions.PlaywrightAssertions;
 import com.microsoft.playwright.options.AriaRole;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -343,7 +344,7 @@ class PaymentSettingsPlaywrightIT {
     try (var page = browser.newPage()) {
       openPaymentSettings(page);
       saveCard(page, "4242 4242 4242 4242", "12/30", "123");
-      var ifMatchSeen = new java.util.concurrent.atomic.AtomicBoolean();
+      var ifMatchSeen = new AtomicBoolean();
       page.route(
           "**/api/me/payment-method",
           route -> {

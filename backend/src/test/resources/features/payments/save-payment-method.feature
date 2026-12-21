@@ -37,7 +37,7 @@ Feature: Save and view a payment method
         | missing required fields |                      |        |     |
         | sandbox-rejected card   | 4000 0000 0000 0002  | 12/34  | 123 |
 
-  Rule: An End User can replace a saved card without losing it on failure
+  Rule: An End User can replace a saved card
 
     @KARTY-42 @BR12
     Scenario: Replace a saved card with valid details

@@ -4,11 +4,11 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.CardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.payments.port.PaymentMethodConflictException;
 import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
@@ -102,7 +102,7 @@ public class PaymentMethodService {
             now);
     try {
       return repository.save(updated);
-    } catch (OptimisticLockingFailureException exception) {
+    } catch (PaymentMethodConflictException exception) {
       throw new PaymentMethodPreconditionFailedException();
     }
   }
