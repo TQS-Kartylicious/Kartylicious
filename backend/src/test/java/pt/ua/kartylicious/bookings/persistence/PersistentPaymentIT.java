@@ -87,6 +87,7 @@ class PersistentPaymentIT {
 
   @BeforeEach
   void resetSyntheticState() {
+    jdbc.update("delete from simulated_payment_tokens");
     jdbc.update("delete from payment_settlements");
     jdbc.update("delete from payment_authorizations");
     jdbc.update("delete from rides");

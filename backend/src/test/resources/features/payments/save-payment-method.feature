@@ -18,3 +18,21 @@ Feature: Save and view a payment method
       And the card form inputs are cleared
       And no card details are kept in browser storage
       And the saved card details remain after refreshing
+
+  Rule: Invalid card details are rejected without saving a card
+
+    @KARTY-42 @BR12
+    Scenario Outline: Reject invalid card details
+      When I open Payment Settings from the dashboard
+      And I save the synthetic card "<number>" with expiry "<expiry>" and CVC "<cvc>"
+      Then the payment page shows "Invalid card details"
+      And no payment method is saved
+
+      Examples:
+        | case                    | number               | expiry | cvc |
+        | invalid checksum        | 4242 4242 4242 4241  | 12/34  | 123 |
+        | expired date            | 4242 4242 4242 4242  | 01/20  | 123 |
+        | invalid month           | 4242 4242 4242 4242  | 13/34  | 123 |
+        | invalid CVC             | 4242 4242 4242 4242  | 12/34  | 12  |
+        | missing required fields |                      |        |     |
+        | sandbox-rejected card   | 4000 0000 0000 0002  | 12/34  | 123 |

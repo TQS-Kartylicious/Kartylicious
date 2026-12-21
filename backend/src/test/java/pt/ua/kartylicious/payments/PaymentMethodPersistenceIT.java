@@ -1,6 +1,9 @@
 package pt.ua.kartylicious.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -9,7 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,12 +28,16 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import pt.ua.kartylicious.bookings.persistence.SimulatedPaymentAdapter;
 import pt.ua.kartylicious.bookings.port.CardDetails;
+import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -55,7 +64,7 @@ class PaymentMethodPersistenceIT {
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private JwtEncoder jwtEncoder;
   @Autowired private UserAccountRepository userAccountRepository;
-  @Autowired private PaymentPort paymentPort;
+  @MockitoSpyBean private PaymentPort paymentPort;
 
   @DynamicPropertySource
   static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
@@ -67,6 +76,9 @@ class PaymentMethodPersistenceIT {
 
   @BeforeEach
   void resetPaymentMethods() {
+    jdbcTemplate.update("delete from payment_settlements");
+    jdbcTemplate.update("delete from payment_authorizations");
+    jdbcTemplate.update("delete from simulated_payment_tokens");
     jdbcTemplate.update("delete from payment_methods");
     saveAccount(END_USER, "payment-end-user", UserRole.END_USER);
     saveAccount(OTHER_USER, "payment-other-user", UserRole.END_USER);
@@ -253,8 +265,36 @@ class PaymentMethodPersistenceIT {
     save(END_USER, "4242 4242 4242 4242", 12, 2020, "123")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message").value("Invalid card details"));
+    save(END_USER, "4242 4242 4242 4242", 13, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    save(END_USER, "4242 4242 4242 4242", 12, 2030, "12")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    save(END_USER, "4111 1111 1111 1111", 12, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    saveRaw(END_USER, "{}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
 
     assertThat(count("payment_methods")).isZero();
+    assertThat(count("simulated_payment_tokens")).isZero();
+  }
+
+  @Test
+  void paymentServiceOutageReturnsServiceUnavailableAndLeavesNoCard() throws Exception {
+    doThrow(new PaymentServiceUnavailableException()).when(paymentPort).tokenize(any());
+    try {
+      save(END_USER, "4242 4242 4242 4242", 12, 2030, "123")
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.message")
+              .value("Payment service unavailable. Please try again later."));
+
+      assertThat(count("payment_methods")).isZero();
+    } finally {
+      doCallRealMethod().when(paymentPort).tokenize(any());
+    }
   }
 
   @Test
@@ -276,6 +316,108 @@ class PaymentMethodPersistenceIT {
         .isEmpty();
     assertThat(paymentPort.tokenize(new CardDetails("4111111111111111", 12, 2030, "123")))
         .isEmpty();
+    assertThat(paymentPort.tokenize(new CardDetails("4242424242424241", 12, 2030, "123")))
+        .isEmpty();
+    assertThat(paymentPort.tokenize(new CardDetails("4242424242424242", 1, 2020, "123")))
+        .isEmpty();
+    assertThat(paymentPort.tokenize(new CardDetails("4242424242424242", 12, 2030, "12")))
+        .isEmpty();
+  }
+
+  @Test
+  void savesDeclineCatalogueCardsWithTheirFutureOutcome() throws Exception {
+    save(END_USER, "4000 0000 0000 9995", 12, 2030, "123")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.brand").value("Visa"))
+        .andExpect(jsonPath("$.lastFourDigits").value("9995"));
+    save(OTHER_USER, "4000 0000 0000 0051", 12, 2030, "123")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.lastFourDigits").value("0051"));
+
+    var insufficientToken =
+        jdbcTemplate.queryForObject(
+            "select token from payment_methods where account_id = ?", String.class, END_USER);
+    var declineToken =
+        jdbcTemplate.queryForObject(
+            "select token from payment_methods where account_id = ?", String.class, OTHER_USER);
+    assertThat(jdbcTemplate.queryForObject(
+            "select outcome from simulated_payment_tokens where token = ?",
+            String.class,
+            insufficientToken))
+        .isEqualTo("INSUFFICIENT_FUNDS");
+    assertThat(jdbcTemplate.queryForObject(
+            "select outcome from simulated_payment_tokens where token = ?",
+            String.class,
+            declineToken))
+        .isEqualTo("DECLINED");
+  }
+
+  @Test
+  void simulatedCataloguePreservesDistinctOutcomesAcrossRestarts() {
+    var approved = paymentPort.tokenize(
+        new CardDetails("4242 4242 4242 4242", 12, 2030, "123")).orElseThrow();
+    var insufficientFunds = paymentPort.tokenize(
+        new CardDetails("4000 0000 0000 9995", 12, 2030, "123")).orElseThrow();
+    var genericDecline = paymentPort.tokenize(
+        new CardDetails("4000 0000 0000 0051", 12, 2030, "123")).orElseThrow();
+
+    var replacement =
+        new SimulatedPaymentAdapter(
+            new JdbcTemplate(jdbcTemplate.getDataSource()),
+            Clock.fixed(Instant.parse("2026-12-21T10:00:00Z"), ZoneOffset.UTC),
+            "");
+
+    assertThat(replacement.authorizeSecurityDeposit(
+            END_USER, UUID.randomUUID(), approved.token()))
+        .isEqualTo(DepositAuthorizationOutcome.AUTHORIZED);
+    assertThat(replacement.authorizeSecurityDeposit(
+            END_USER, UUID.randomUUID(), insufficientFunds.token()))
+        .isEqualTo(DepositAuthorizationOutcome.INSUFFICIENT_FUNDS);
+    assertThat(replacement.authorizeSecurityDeposit(
+            END_USER, UUID.randomUUID(), genericDecline.token()))
+        .isEqualTo(DepositAuthorizationOutcome.DECLINED);
+
+    assertThat(count("payment_authorizations")).isEqualTo(1);
+    assertThat(count("simulated_payment_tokens")).isEqualTo(3);
+    var columns =
+        jdbcTemplate.queryForList(
+            """
+            select column_name from information_schema.columns
+            where table_name = 'simulated_payment_tokens'
+            """,
+            String.class);
+    assertThat(columns)
+        .contains("token", "outcome", "created_at")
+        .doesNotContain("number", "card_number", "cvc", "cvv", "security_code");
+    var rows = jdbcTemplate.queryForList("select * from simulated_payment_tokens");
+    assertThat(rows.stream().flatMap(row -> row.values().stream()).map(String::valueOf).toList())
+        .noneMatch(value -> value.contains("4242424242424242"))
+        .noneMatch(value -> value.contains("4000000000009995"))
+        .noneMatch(value -> value.contains("4000000000000051"));
+  }
+
+  @Test
+  void forcedUserDeclineOverridesAnApprovedTokenOutcome() {
+    var approved = paymentPort.tokenize(
+        new CardDetails("4242 4242 4242 4242", 12, 2030, "123")).orElseThrow();
+    var declined =
+        new SimulatedPaymentAdapter(
+            new JdbcTemplate(jdbcTemplate.getDataSource()),
+            Clock.fixed(Instant.parse("2026-12-21T10:00:00Z"), ZoneOffset.UTC),
+            END_USER.toString());
+
+    assertThat(declined.authorizeSecurityDeposit(END_USER, UUID.randomUUID(), approved.token()))
+        .isEqualTo(DepositAuthorizationOutcome.DECLINED);
+    assertThat(count("payment_authorizations")).isZero();
+  }
+
+  private org.springframework.test.web.servlet.ResultActions saveRaw(UUID userId, String json)
+      throws Exception {
+    return mockMvc.perform(
+        post("/api/me/payment-method")
+            .header("Authorization", bearer(userId))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(json));
   }
 
   private org.springframework.test.web.servlet.ResultActions save(

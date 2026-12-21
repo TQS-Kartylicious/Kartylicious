@@ -85,6 +85,14 @@ public class PaymentMethodSteps {
         .doesNotContain("4242 4242 4242 4242");
   }
 
+  @Then("no payment method is saved")
+  public void noPaymentMethodIsSaved() {
+    PlaywrightAssertions.assertThat(page().getByText("No payment method saved.")).isVisible();
+    PlaywrightAssertions.assertThat(page().getByText("Saved payment method")).hasCount(0);
+    page().reload();
+    PlaywrightAssertions.assertThat(page().getByText("No payment method saved.")).isVisible();
+  }
+
   @Then("the saved card details remain after refreshing")
   public void savedCardDetailsRemainAfterRefreshing() {
     page().reload();

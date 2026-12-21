@@ -95,17 +95,42 @@ from the JWT, never a request-supplied user ID.
   `{"number":"4242 4242 4242 4242","expiryMonth":12,"expiryYear":2030,"cvc":"123"}`
   and returns `201` with the masked card and `ETag`. A duplicate card returns
   `409`. Invalid or rejected details return `400` with
-  `{"message":"Invalid card details"}`.
+  `{"message":"Invalid card details"}`. A simulated gateway outage returns
+  `503` with
+  `{"message":"Payment service unavailable. Please try again later."}` and
+  leaves no saved card.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
-Saving accepts the documented synthetic cards (`4242 4242 4242 4242`,
-`5555 5555 5555 4444`, `4000 0000 0000 9995` and `4000 0000 0000 0051`); the
-last two save but are declined at deposit authorization. Other synthetic test
-cards are rejected. Tokens are internal, and full card
-numbers and CVCs are never persisted, logged, returned or written to browser
-storage. Only the token and masked metadata are stored in the
-`payment_methods` table, with a unique account key enforcing one card per
-account.
+Both the Payment Settings form and the backend validate the card number,
+expiry and CVC. The number must contain 13–19 digits after removing spaces and
+pass the Luhn checksum, the month must be `01`–`12`, the card must be valid
+through the current UTC month or later, and the CVC must contain 3–4 digits.
+The UI groups digits, adds the expiry slash automatically, supports pasted
+values, masks the CVC, uses numeric keyboard hints and disables repeat
+submission while a save is pending. `GET` computes the `expired` indicator on
+read and the saved-card view marks an aged-out card as `Expired`.
+
+### Synthetic card catalogue
+
+Only these synthetic cards are accepted; unknown cards and tokenization
+failures caused by invalid details return `400` with `Invalid card details`.
+Saved outcomes are preserved across restarts in internal token metadata without
+storing card numbers or CVCs.
+
+| Synthetic number       | Simulated outcome                                   |
+| ---------------------- | --------------------------------------------------- |
+| `4242 4242 4242 4242`  | Save and authorize                                  |
+| `5555 5555 5555 4444`  | Save and authorize alternative card (`Mastercard`)  |
+| `4000 0000 0000 0002`  | Reject tokenization (`Invalid card details`)        |
+| `4000 0000 0000 9995`  | Save; decline deposit for insufficient funds        |
+| `4000 0000 0000 0051`  | Save; generic deposit decline                       |
+| `4242 4242 4242 4241`  | Reject invalid checksum (`Invalid card details`)    |
+
+Tokens are internal, and full card numbers and CVCs are never persisted,
+logged, returned or written to browser storage. Only the token and masked
+metadata are stored in the `payment_methods` table, with a unique account key
+enforcing one card per account. The simulator stores each token's future
+authorization outcome separately in `simulated_payment_tokens`.
 
 ## Simulated payments
 

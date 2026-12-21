@@ -14,6 +14,7 @@ public class DatabaseResetHooks {
     try (var conn = E2eDatabaseSupport.openConnection();
         Statement stmt = conn.createStatement()) {
       stmt.executeUpdate("DELETE FROM payment_methods");
+      stmt.executeUpdate("DELETE FROM simulated_payment_tokens");
       stmt.executeUpdate("DELETE FROM payment_settlements");
       stmt.executeUpdate("DELETE FROM payment_authorizations");
       stmt.executeUpdate("DELETE FROM rides");

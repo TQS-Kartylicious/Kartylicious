@@ -3,6 +3,7 @@ package pt.ua.kartylicious.payments;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -22,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
 import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
@@ -130,6 +132,19 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  void savePropagatesAPaymentServiceOutageWithoutSaving() {
+    stubLockedAccount();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+    doThrow(new PaymentServiceUnavailableException()).when(paymentPort).tokenize(any());
+
+    assertThatThrownBy(() -> service.save(validRequest(), ACCOUNT_ID))
+        .isInstanceOf(PaymentServiceUnavailableException.class)
+        .hasMessage("Payment service unavailable. Please try again later.");
+
+    verify(repository, never()).save(any());
+  }
+
+  @Test
   void saveTranslatesAUniqueConstraintRaceIntoADuplicateConflict() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
@@ -167,6 +182,34 @@ class PaymentMethodServiceTest {
 
     assertThat(service.toResponse(expired).expired()).isTrue();
     assertThat(service.toResponse(active).expired()).isFalse();
+  }
+
+  @Test
+  void toResponseMarksTheSavedCardExpiredOnceTheUtcMonthEnds() {
+    var card =
+        new PaymentMethod(
+            UUID.randomUUID(),
+            ACCOUNT_ID,
+            "tok_internal",
+            "Visa",
+            "4242",
+            12,
+            2026,
+            0L,
+            NOW,
+            NOW);
+    var nextMonth =
+        Clock.fixed(Instant.parse("2027-01-01T00:00:00Z"), ZoneOffset.UTC);
+    var nextMonthService =
+        new PaymentMethodService(
+            repository,
+            paymentPort,
+            userAccountRepository,
+            new CardValidator(nextMonth),
+            nextMonth);
+
+    assertThat(service.toResponse(card).expired()).isFalse();
+    assertThat(nextMonthService.toResponse(card).expired()).isTrue();
   }
 
   private PaymentMethodRequest validRequest() {

@@ -9,6 +9,9 @@ public interface PaymentPort {
 
   boolean authorizeSecurityDeposit(UUID userId, UUID operationId);
 
+  DepositAuthorizationOutcome authorizeSecurityDeposit(
+      UUID userId, UUID operationId, String paymentToken);
+
   boolean hasAuthorizedDeposit(UUID userId, UUID operationId);
 
   void releaseSecurityDeposit(UUID userId, UUID operationId);

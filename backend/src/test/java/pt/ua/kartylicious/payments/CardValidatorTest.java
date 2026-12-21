@@ -87,6 +87,21 @@ class CardValidatorTest {
         .isNotNull();
   }
 
+  @Test
+  void validatesExpiryAgainstTheCurrentMonthInUtc() {
+    var endOfYearUtc =
+        new CardValidator(
+            Clock.fixed(Instant.parse("2026-12-31T23:59:59Z"), ZoneOffset.UTC));
+
+    assertThat(endOfYearUtc.validate(new CardDetails("4242424242424242", 12, 2026, "123")))
+        .isNotNull();
+    assertThatThrownBy(
+            () -> endOfYearUtc.validate(new CardDetails("4242424242424242", 11, 2026, "123")))
+        .isInstanceOf(InvalidCardDetailsException.class);
+    assertThat(endOfYearUtc.validate(new CardDetails("4242424242424242", 1, 2027, "123")))
+        .isNotNull();
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"", "12", "12345", "12a", "12 3"})
   void rejectsInvalidCvc(String cvc) {

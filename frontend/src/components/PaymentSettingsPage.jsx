@@ -1,17 +1,79 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getPaymentMethod, savePaymentMethod } from '../api/paymentMethodsApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 import { navigate } from '../navigation.js'
 import Brand from './Brand.jsx'
 
+const INVALID_CARD_DETAILS = 'Invalid card details'
+
+function digitsOnly(value, maxLength) {
+  return String(value || '')
+    .replace(/\D/g, '')
+    .slice(0, maxLength)
+}
+
+function formatCardNumber(value) {
+  const digits = digitsOnly(value, 19)
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ')
+}
+
+function formatExpiry(value) {
+  const text = String(value || '')
+  const slashIndex = text.indexOf('/')
+  if (slashIndex === 1) {
+    const month = digitsOnly(text.slice(0, slashIndex), 2).padStart(2, '0')
+    const year = digitsOnly(text.slice(slashIndex + 1), 2)
+    return year ? `${month}/${year}` : `${month}/`
+  }
+  const digits = digitsOnly(text, 4)
+  if (digits.length <= 2) return digits
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`
+}
+
 function parseExpiry(value) {
   const [rawMonth, rawYear] = String(value || '').split('/')
   const month = Number(rawMonth)
-  let year = Number(rawYear)
-  if (Number.isFinite(year) && String(rawYear).trim().length === 2) {
+  const yearDigits = rawYear || ''
+  let year = Number(yearDigits)
+  if (yearDigits.length === 2 && Number.isFinite(year)) {
     year += 2000
   }
-  return { expiryMonth: month, expiryYear: year }
+  return {
+    expiryMonth: month,
+    expiryYear: year,
+    monthPresent: rawMonth !== '',
+    yearPresent: yearDigits !== '',
+  }
+}
+
+function passesLuhn(digits) {
+  let sum = 0
+  let doubleDigit = false
+  for (let index = digits.length - 1; index >= 0; index -= 1) {
+    let digit = digits.charCodeAt(index) - 48
+    if (doubleDigit) {
+      digit *= 2
+      if (digit > 9) digit -= 9
+    }
+    sum += digit
+    doubleDigit = !doubleDigit
+  }
+  return sum % 10 === 0
+}
+
+function isValidCard(number, expiry, cvc) {
+  const digits = number.replaceAll(' ', '')
+  if (!/^\d{13,19}$/.test(digits) || !passesLuhn(digits)) return false
+  const { expiryMonth, expiryYear, monthPresent, yearPresent } = parseExpiry(expiry)
+  if (!monthPresent || !yearPresent) return false
+  if (!Number.isInteger(expiryMonth) || expiryMonth < 1 || expiryMonth > 12) return false
+  if (!Number.isInteger(expiryYear) || expiryYear < 1000 || expiryYear > 9999) return false
+  const now = new Date()
+  const currentYear = now.getUTCFullYear()
+  const currentMonth = now.getUTCMonth() + 1
+  if (expiryYear < currentYear) return false
+  if (expiryYear === currentYear && expiryMonth < currentMonth) return false
+  return /^\d{3,4}$/.test(cvc)
 }
 
 function PaymentSettingsPage() {
@@ -25,6 +87,7 @@ function PaymentSettingsPage() {
   const [expiry, setExpiry] = useState('')
   const [cvc, setCvc] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  const savingRef = useRef(false)
 
   useEffect(() => {
     let isCancelled = false
@@ -52,15 +115,21 @@ function PaymentSettingsPage() {
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (isSaving) return
-    setIsSaving(true)
+    if (savingRef.current || isSaving) return
     setError('')
     setMessage('')
+    const digits = number.replaceAll(' ', '')
+    if (!isValidCard(number, expiry, cvc)) {
+      setError(INVALID_CARD_DETAILS)
+      return
+    }
     const { expiryMonth, expiryYear } = parseExpiry(expiry)
+    savingRef.current = true
+    setIsSaving(true)
     try {
       const saved = await savePaymentMethod(
         {
-          number: number.replaceAll(' ', ''),
+          number: digits,
           expiryMonth,
           expiryYear,
           cvc,
@@ -75,8 +144,24 @@ function PaymentSettingsPage() {
     } catch (saveError) {
       setError(saveError.message)
     } finally {
+      savingRef.current = false
       setIsSaving(false)
     }
+  }
+
+  function handleNumberChange(event) {
+    setError('')
+    setNumber(formatCardNumber(event.target.value))
+  }
+
+  function handleExpiryChange(event) {
+    setError('')
+    setExpiry(formatExpiry(event.target.value))
+  }
+
+  function handleCvcChange(event) {
+    setError('')
+    setCvc(digitsOnly(event.target.value, 4))
   }
 
   return (
@@ -155,10 +240,12 @@ function PaymentSettingsPage() {
                     name="cardNumber"
                     type="text"
                     inputMode="numeric"
+                    pattern="[0-9 ]*"
                     autoComplete="cc-number"
                     placeholder="4242 4242 4242 4242"
+                    maxLength={23}
                     value={number}
-                    onChange={(event) => setNumber(event.target.value)}
+                    onChange={handleNumberChange}
                   />
                 </div>
                 <div className="form-grid__row">
@@ -169,10 +256,12 @@ function PaymentSettingsPage() {
                       name="cardExpiry"
                       type="text"
                       inputMode="numeric"
+                      pattern="[0-9/]*"
                       autoComplete="cc-exp"
                       placeholder="MM/YY"
+                      maxLength={5}
                       value={expiry}
-                      onChange={(event) => setExpiry(event.target.value)}
+                      onChange={handleExpiryChange}
                     />
                   </div>
                   <div className="form-field">
@@ -182,15 +271,21 @@ function PaymentSettingsPage() {
                       name="cardCvc"
                       type="password"
                       inputMode="numeric"
+                      pattern="[0-9]*"
                       autoComplete="cc-csc"
                       maxLength={4}
                       value={cvc}
-                      onChange={(event) => setCvc(event.target.value)}
+                      onChange={handleCvcChange}
                     />
                   </div>
                 </div>
                 <div className="form-actions">
-                  <button className="btn btn--primary" type="submit" disabled={isSaving}>
+                  <button
+                    className="btn btn--primary"
+                    type="submit"
+                    disabled={isSaving}
+                    aria-busy={isSaving}
+                  >
                     {isSaving ? 'Saving…' : 'Save payment method'}
                   </button>
                 </div>
