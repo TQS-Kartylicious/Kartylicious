@@ -18,8 +18,17 @@ const bookingPeakErrors = new Rate('booking_peak_http_5xx_rate')
 const discoveryPeakErrors = new Rate('discovery_peak_http_5xx_rate')
 const healthAvailability = new Rate('health_availability')
 const healthProbeOverruns = new Counter('health_probe_overruns')
+const soakFirstListLatency = new Trend('soak_first_hub_list_latency_ms', true)
+const soakSecondListLatency = new Trend('soak_second_hub_list_latency_ms', true)
+const soakFirstDetailLatency = new Trend('soak_first_hub_detail_latency_ms', true)
+const soakSecondDetailLatency = new Trend('soak_second_hub_detail_latency_ms', true)
+const soakFirstListErrors = new Rate('soak_first_hub_list_error_rate')
+const soakSecondListErrors = new Rate('soak_second_hub_list_error_rate')
+const soakFirstDetailErrors = new Rate('soak_first_hub_detail_error_rate')
+const soakSecondDetailErrors = new Rate('soak_second_hub_detail_error_rate')
 
 const load = { executor: 'constant-vus', vus: 50, duration: '90s', gracefulStop: '15s' }
+const soakLoad = { executor: 'constant-vus', vus: 50, duration: '10m', gracefulStop: '15s' }
 const probe = {
   executor: 'shared-iterations', vus: 1, iterations: 60, maxDuration: '65s', gracefulStop: '5s',
 }
@@ -49,10 +58,25 @@ const thresholds = {
     trip_activity_unexpected: ['count==0'],
   },
   health: { health_availability: ['rate>=0.995'], health_requests: ['count==60'] },
+  soak: {
+    hub_list_latency_ms: ['p(95)<300'],
+    hub_detail_latency_ms: ['p(95)<300'],
+    hub_list_unexpected: ['count==0'],
+    hub_detail_unexpected: ['count==0'],
+    discovery_peak_http_5xx_rate: ['rate<0.01'],
+    soak_first_hub_list_latency_ms: ['p(95)<300'],
+    soak_second_hub_list_latency_ms: ['p(95)<300'],
+    soak_first_hub_detail_latency_ms: ['p(95)<300'],
+    soak_second_hub_detail_latency_ms: ['p(95)<300'],
+    soak_first_hub_list_error_rate: ['rate<0.01'],
+    soak_second_hub_list_error_rate: ['rate<0.01'],
+    soak_first_hub_detail_error_rate: ['rate<0.01'],
+    soak_second_hub_detail_error_rate: ['rate<0.01'],
+  },
 }
 
 export const options = {
-  scenarios: { [suite]: suite === 'health' ? probe : load },
+  scenarios: { [suite]: suite === 'health' ? probe : suite === 'soak' ? soakLoad : load },
   thresholds: thresholds[suite],
   summaryTrendStats,
 }
@@ -117,6 +141,17 @@ function discover(token, index, measured) {
     recordHubDetail(detail, detailValid)
     countServerError(discoveryPeakErrors, list)
     countServerError(discoveryPeakErrors, detail)
+    if (suite === 'soak') {
+      const firstHalf = Date.now() - exec.scenario.startTime < 5 * 60_000
+      const listLatency = firstHalf ? soakFirstListLatency : soakSecondListLatency
+      const detailLatency = firstHalf ? soakFirstDetailLatency : soakSecondDetailLatency
+      const listErrors = firstHalf ? soakFirstListErrors : soakSecondListErrors
+      const detailErrors = firstHalf ? soakFirstDetailErrors : soakSecondDetailErrors
+      listLatency.add(list.timings.duration)
+      detailLatency.add(detail.timings.duration)
+      listErrors.add(!listValid)
+      detailErrors.add(!detailValid)
+    }
   } else if (!listValid || !detailValid) {
     exec.test.abort(`Warm-up discovery failed with statuses ${list.status}/${detail.status}`)
   }
@@ -169,7 +204,7 @@ export default function () {
     return
   }
   const index = exec.vu.idInTest - 1
-  const measured = Date.now() - exec.scenario.startTime >= warmupMs
+  const measured = suite === 'soak' || Date.now() - exec.scenario.startTime >= warmupMs
   if (suite === 'trip-activity') tripActivity(input.tokens[index], index)
   else if (suite === 'booking') book(input.tokens[index], index, measured)
   else discover(input.tokens[index], index, measured)
