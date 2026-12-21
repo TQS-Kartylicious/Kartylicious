@@ -45,6 +45,18 @@ with `docker compose exec simulator python simulator.py set K-NEW --battery 20`.
 After the dashboard reloads, check that the kart is still inactive at 20% and
 activate it as an operator.
 
+## Local observability
+
+Copy the two observability credential placeholders from `.env.example` into
+`.env` and replace them with unique values. The Compose stack exposes Grafana
+at `http://localhost:3001` and Prometheus at `http://localhost:9090`; sign in
+to Grafana as `admin` using `GRAFANA_ADMIN_PASSWORD`. The provisioned
+**Kartylicious SLO overview** dashboard shows booking/read p95 latency, 5xx
+rate, telemetry processing lag, and 30-day availability. Prometheus evaluates
+the SLO1, SLO2, SLO3, SLO4, and SLO6 alert rules every 15 seconds. The
+Prometheus scrape endpoint requires `PROMETHEUS_PASSWORD`; the public health
+endpoint is probed separately for availability.
+
 For a local SLO2 check, expose `health,metrics` via
 `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` on the backend **only in an isolated
 test stack**. Query authenticated
