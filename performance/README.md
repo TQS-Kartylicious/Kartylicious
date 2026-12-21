@@ -42,7 +42,7 @@ in the temporary directory.
 | Booking contention | 20 distinct accounts dispatch one overlapping booking each for a separate eligible kart at a shared timestamp. Require one success, 19 validated conflicts, one persisted active booking, zero overlapping pairs and one new authorization. |
 | Return contention | 20 independent rides started through the normal API with simulated deposit holds. Guarded SQL supplies trusted arrival observations. The two-space destination starts with one kart parked. Each rider submits one return at the shared timestamp. Require one success, 19 validated full-hub conflicts, occupancy equal to capacity, 19 still-active and uncharged rides and exactly one settlement. |
 | Telemetry | The original 11-kart simulator sends its configured 10 readings/s to the existing MQTT broker. A separate MQTT subscriber counts unique topic/timestamp pairs on the broker, and authenticated Actuator timer deltas measure processing. Warm-up is 10 seconds followed by 60 seconds of measurement. The rounded observed publication rate must be 10.0/s. Window edges can differ by one observation because publication and processing are asynchronous. |
-| Health | One `GET /actuator/health` probe per second for 60 seconds. Require all 60 scheduled probes to be observed and at least 99.5% to return HTTP 200 with `UP`. This measures the local observation window. |
+| Health | Schedule one `GET /actuator/health` probe in each of 60 one-second slots. Require exactly 60 probes, zero slot overruns and at least 99.5% HTTP 200 responses with `UP`. This measures the local observation window. |
 
 The two sustained HTTP reports show throughput as measured request count
 divided by the 60-second sending interval. A request started before the
