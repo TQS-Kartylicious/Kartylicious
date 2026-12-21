@@ -1,0 +1,52 @@
+groups:
+  - name: kartylicious-slo
+    rules:
+      - alert: SLO1BookingLatencyBreached
+        expr: kartylicious_api_booking_latency_p95_milliseconds > 500
+        for: 2m
+        labels:
+          severity: warning
+          slo: SLO1
+        annotations:
+          summary: Booking API p95 latency is above 500 ms
+          description: The rolling five-minute booking p95 exceeded the SLO1 target for at least two minutes.
+
+      - alert: SLO2TelemetryLagBreached
+        expr: kartylicious_telemetry_processing_lag_seconds > 5
+        for: 2m
+        labels:
+          severity: warning
+          slo: SLO2
+        annotations:
+          summary: Fleet telemetry processing lag is above 5 seconds
+          description: The latest observed telemetry processing lag exceeded the SLO2 target for at least two minutes.
+
+      - alert: SLO3ServerErrorRateBreached
+        expr: kartylicious_api_error_rate_percent > 1
+        for: 2m
+        labels:
+          severity: warning
+          slo: SLO3
+        annotations:
+          summary: Business API 5xx error rate is above 1%
+          description: The rolling five-minute API 5xx rate exceeded the SLO3 target for at least two minutes.
+
+      - alert: SLO4ReadLatencyBreached
+        expr: (kartylicious_api_hub_list_latency_p95_milliseconds > 300) or (kartylicious_api_hub_detail_latency_p95_milliseconds > 300)
+        for: 2m
+        labels:
+          severity: warning
+          slo: SLO4
+        annotations:
+          summary: Read API p95 latency is above 300 ms
+          description: The rolling five-minute hub list or hub detail p95 exceeded the SLO4 target for at least two minutes.
+
+      - alert: SLO6AvailabilityBreached
+        expr: avg_over_time(probe_success{job="kartylicious-health"}[30d]) < 0.995
+        for: 1m
+        labels:
+          severity: critical
+          slo: SLO6
+        annotations:
+          summary: Platform availability is below 99.5% over 30 days
+          description: The rolling 30-day success ratio of the public Actuator health probe is below the SLO6 target.
