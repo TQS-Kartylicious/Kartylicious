@@ -68,7 +68,7 @@ export default function MunicipalTechnicalMetrics() {
       className="active-trips municipal-technical-metrics"
       aria-labelledby="municipal-technical-metrics-title"
     >
-      <h3 id="municipal-technical-metrics-title">Technical Metrics</h3>
+      <h2 id="municipal-technical-metrics-title">Technical Metrics</h2>
       {loading && !snapshot && (
         <p className="municipal-technical-metrics__status" role="status">
           Loading technical metrics…

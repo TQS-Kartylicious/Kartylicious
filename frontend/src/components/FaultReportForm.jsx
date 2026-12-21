@@ -26,7 +26,12 @@ export default function FaultReportForm({ kartId, token, onCancel, onSubmitted }
   }
 
   return (
-    <form aria-label={`Report Fault for ${kartId}`} className="booking-panel fault-form" onSubmit={submit}>
+    <form
+      aria-label={`Report Fault for ${kartId}`}
+      className="fault-form"
+      noValidate
+      onSubmit={submit}
+    >
       <label>
         Category
         <select value={category} onChange={(event) => setCategory(event.target.value)}>
@@ -39,14 +44,23 @@ export default function FaultReportForm({ kartId, token, onCancel, onSubmitted }
         <textarea
           value={description}
           onChange={(event) => setDescription(event.target.value)}
-          aria-invalid={error === 'Describe the issue'}
+          aria-invalid={Boolean(error)}
           aria-required="true"
+          rows={2}
         />
       </label>
-      {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
-      <div className="active-trip__actions">
-        <button className="booking-confirm" disabled={submitting} type="submit">Submit</button>
-        <button className="trip-start" disabled={submitting} onClick={onCancel} type="button">Cancel</button>
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="fault-form__actions">
+        <button className="btn btn--primary btn--sm" disabled={submitting} type="submit">
+          Submit
+        </button>
+        <button className="btn btn--ghost btn--sm" disabled={submitting} onClick={onCancel} type="button">
+          Cancel
+        </button>
       </div>
     </form>
   )
