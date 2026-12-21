@@ -1,61 +1,194 @@
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;500;600;700;800&display=swap');
+
 :root {
-  font-family: Inter, 'Avenir Next', Avenir, 'Segoe UI', sans-serif;
-  color: #5a183d;
-  background: #fff7fb;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  color-scheme: light;
 
-  --ink: #5a183d;
-  --ink-soft: #8d5c77;
-  --paper: #fff7fb;
-  --surface: #ffffff;
-  --magenta: #e92883;
-  --magenta-strong: #c9166d;
-  --pink: #f45ba0;
-  --blush: #ffe0ed;
-  --line: #f1d8e4;
-  --danger: #b32659;
-  --shadow: 0 24px 70px rgb(123 28 76 / 10%);
+  --font-display: 'Fredoka', 'Varela Round', ui-rounded, 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
 
-  font-optical-sizing: auto;
-  font-weight: 400;
+  --color-bg: #fff6ef;
+  --color-bg-strong: #ffe9da;
+  --color-surface: #ffffff;
+  --color-surface-soft: #fffaf6;
+  --color-ink: #20172b;
+  --color-ink-soft: #554b63;
+  --color-ink-muted: #6a6178;
+  --color-border: #f1dfd4;
+  --color-border-strong: #e6cdbd;
+
+  --color-brand: #ff5a1f;
+  --color-brand-strong: #be3609;
+  --color-brand-soft: #ffe4d6;
+  --color-brand-ink: #24121b;
+  --color-lime: #c7f464;
+  --color-lime-soft: #effad2;
+  --color-blue: #245bcc;
+  --color-blue-soft: #e8f0fe;
+  --color-purple: #6d28d9;
+  --color-purple-soft: #f1e9ff;
+
+  --color-success: #0b6b47;
+  --color-success-bg: #e3f6ed;
+  --color-warning: #8a5600;
+  --color-warning-bg: #fff0d1;
+  --color-danger: #b42318;
+  --color-danger-bg: #fdecea;
+  --color-slate: #475467;
+  --color-slate-bg: #eef1f5;
+
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(32, 23, 43, 0.05), 0 4px 12px rgba(32, 23, 43, 0.04);
+  --shadow-md: 0 8px 24px rgba(32, 23, 43, 0.08), 0 2px 6px rgba(32, 23, 43, 0.04);
+  --shadow-lg: 0 20px 50px rgba(32, 23, 43, 0.14);
+
+  --focus-ring: #1f5eff;
+  --transition: 160ms ease;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
-  cursor: url('/kart-cursor.svg') 14 18, auto;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  min-width: 320px;
-  min-height: 100vh;
   margin: 0;
+  min-height: 100vh;
   background:
-    radial-gradient(ellipse at 82% 9%, rgb(255 224 237 / 45%), transparent 32rem),
-    var(--paper);
+    radial-gradient(1100px 500px at 100% -10%, #ffe2cf 0%, transparent 60%),
+    radial-gradient(800px 400px at -10% 10%, #fff0d8 0%, transparent 55%),
+    var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem);
+}
+
+h2 {
+  font-size: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+}
+
+h3 {
+  font-size: 1.25rem;
+}
+
+h4 {
+  font-size: 1.05rem;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--color-brand-strong);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
+  color: inherit;
 }
 
-button,
-a,
-input {
-  -webkit-tap-highlight-color: transparent;
+button {
+  cursor: pointer;
 }
 
+button:disabled {
+  cursor: not-allowed;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-ink-muted);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
 button:focus-visible,
-a:focus-visible,
-input:focus-visible {
-  outline: 3px solid rgb(233 40 131 / 42%);
-  outline-offset: 3px;
+a:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-::selection {
-  color: var(--ink);
-  background: var(--blush);
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.12);
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+dl,
+dd {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

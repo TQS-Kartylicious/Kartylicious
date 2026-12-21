@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx'
+import AdminUsersPage from './components/AdminUsersPage.jsx'
 import DashboardPage from './components/DashboardPage.jsx'
 import LoginPage from './components/LoginPage.jsx'
-import ProtectedRoute from './components/ProtectedRoute.jsx'
+import ProtectedRoute, { AdminRoute } from './components/ProtectedRoute.jsx'
 import RegistrationPage from './components/RegistrationPage.jsx'
-import AdminUsersPage from './components/AdminUsersPage.jsx'
-import PaymentSettingsPage from './components/PaymentSettingsPage.jsx'
+import { navigate, replacePath } from './navigation.js'
 import './App.css'
 
 function App() {
@@ -19,19 +19,23 @@ function App() {
 function AppRoutes() {
   const [pathname, setPathname] = useState(window.location.pathname)
   const [registeredUsername, setRegisteredUsername] = useState('')
-  const { token, user, isSessionLoading } = useAuth()
+  const { token } = useAuth()
 
   useEffect(() => {
     const handlePopState = () => setPathname(window.location.pathname)
     window.addEventListener('popstate', handlePopState)
-
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
 
+  useEffect(() => {
+    if (pathname === '/' && !token) {
+      replacePath('/register')
+    }
+  }, [pathname, token])
+
   function showDashboard(username) {
     setRegisteredUsername(username)
-    window.history.pushState({}, '', '/dashboard')
-    setPathname('/dashboard')
+    navigate('/dashboard')
   }
 
   if (pathname === '/dashboard') {
@@ -67,30 +71,18 @@ function AppRoutes() {
   }
 
   if (pathname === '/admin/users') {
-    if (!token) {
-      window.history.replaceState({}, '', '/login')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      return null
-    }
-    if (isSessionLoading) return null
-    if (!user) {
-      window.history.replaceState({}, '', '/login')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      return null
-    }
-    if (user.role !== 'ADMIN') {
-      window.history.replaceState({}, '', '/dashboard')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      return null
-    }
-    return <AdminUsersPage />
+    return (
+      <AdminRoute>
+        <AdminUsersPage />
+      </AdminRoute>
+    )
   }
 
   if (pathname === '/register') {
     return <RegistrationPage onRegistrationSuccess={showDashboard} />
   }
 
-  if (pathname === '/' && token) {
+  if (token) {
     return (
       <ProtectedRoute>
         <DashboardPage username={registeredUsername} />

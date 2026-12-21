@@ -1,5 +1,6 @@
-import Brand from './Brand.jsx'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { navigate } from '../navigation.js'
+import Brand from './Brand.jsx'
 import HubDirectoryPage from './HubDirectoryPage.jsx'
 import OperatorFleetManagement from './OperatorFleetManagement.jsx'
 import OperatorMaintenance from './OperatorMaintenance.jsx'
@@ -7,58 +8,88 @@ import MunicipalBusinessKpis from './MunicipalBusinessKpis.jsx'
 import MunicipalTechnicalMetrics from './MunicipalTechnicalMetrics.jsx'
 import MunicipalRulesPage from './MunicipalRulesPage.jsx'
 
+const ROLE_LABELS = {
+  END_USER: 'End User',
+  OPERATOR: 'Service Operator',
+  MUNICIPAL_WORKER: 'Municipal Worker',
+  ADMIN: 'Admin',
+}
+
 function DashboardPage({ username }) {
   const { logout, user } = useAuth()
   const isEndUser = user?.role === 'END_USER'
+  const displayName = username || user?.username
 
   function handleLogout() {
     logout()
-    window.history.replaceState({}, '', '/login')
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    navigate('/login')
   }
 
   return (
-    <div className="page-shell dashboard-shell">
-      {username && (
-        <div className="kart-sweep" aria-hidden="true">
-          <svg viewBox="0 0 240 110" role="presentation">
-            <path
-              className="kart-sweep__body"
-              d="M25 66h30l18-25h59l18 13h34l22 13v12h-25a17 17 0 0 0-33 0H82a17 17 0 0 0-33 0H25z"
-            />
-            <path className="kart-sweep__window" d="M82 43h43l15 11H73z" />
-            <circle className="kart-sweep__wheel" cx="66" cy="80" r="15" />
-            <circle className="kart-sweep__wheel" cx="164" cy="80" r="15" />
-            <circle className="kart-sweep__hub" cx="66" cy="80" r="5" />
-            <circle className="kart-sweep__hub" cx="164" cy="80" r="5" />
-          </svg>
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="app-header__inner">
+          <Brand />
+          <div className="app-header__right">
+            {user?.role && (
+              <span className="role-badge">{ROLE_LABELS[user.role] || user.role}</span>
+            )}
+            <button className="btn btn--ghost btn--sm" type="button" onClick={handleLogout}>
+              Logout
+            </button>
+          </div>
         </div>
-      )}
-      <header className="site-header">
-        <Brand />
-        <span className="header-note">
-          <span className="header-note__dot" aria-hidden="true" />
-          Your dashboard
-        </span>
       </header>
 
-      <main className="dashboard-main dashboard-main--directory">
-        <div className="dashboard-welcome">
-          <p className="eyebrow">ACCOUNT READY</p>
-          <h1>{username ? `Welcome, ${username}.` : 'Welcome to Kartylicious.'}</h1>
-          <p className="dashboard-copy">Your next ride is waiting at a municipal hub.</p>
-        </div>
-
+      <main className="app-main">
         {isEndUser ? (
-          <HubDirectoryPage />
+          <>
+            <section className="welcome" aria-labelledby="welcome-title">
+              <div>
+                <p className="eyebrow">ACCOUNT READY</p>
+                <h1 id="welcome-title">
+                  {displayName ? `Welcome, ${displayName}.` : 'Welcome to Kartylicious.'}
+                </h1>
+                <p className="welcome__copy">
+                  Your next ride is waiting at a municipal hub. Pick a kart, check the battery,
+                  and go.
+                </p>
+              </div>
+              <div className="welcome__badge" aria-hidden="true">
+                <span>25</span>
+                <small>km/h max</small>
+              </div>
+            </section>
+            <HubDirectoryPage />
+          </>
         ) : (
-          <section className="active-trips" aria-labelledby="staff-dashboard-title">
-            <h2 id="staff-dashboard-title">{staffRoleName(user?.role)} dashboard</h2>
+          <>
+            <section className="welcome welcome--staff" aria-labelledby="staff-dashboard-title">
+              <div>
+                <p className="eyebrow">STAFF WORKSPACE</p>
+                <h1 id="staff-dashboard-title">
+                  {staffRoleName(user?.role)} dashboard
+                </h1>
+                <p className="welcome__copy">
+                  {user?.role === 'OPERATOR'
+                    ? 'Monitor the fleet, manage hubs and mini-karts, and keep maintenance moving.'
+                    : user?.role === 'ADMIN'
+                      ? 'Manage staff accounts and role access for the Kartylicious platform.'
+                      : 'Review municipal usage rules and monitor the service agreement.'}
+                </p>
+              </div>
+              {user?.role === 'ADMIN' && (
+                <a className="btn btn--primary" href="/admin/users">
+                  User management
+                </a>
+              )}
+            </section>
+
             {user?.role === 'OPERATOR' ? (
-              <>
+              <div className="staff-workspace">
                 <OperatorFleetManagement />
                 <OperatorMaintenance />
-              </>
+              </div>
             ) : user?.role === 'MUNICIPAL_WORKER' ? (
               <>
                 <MunicipalBusinessKpis />
@@ -66,12 +97,18 @@ function DashboardPage({ username }) {
                 <MunicipalRulesPage />
               </>
             ) : (
-              <p className="hub-message">
-                This account does not use the end-user rental dashboard.
-              </p>
+              !user?.role || user.role === 'ADMIN' ? null : (
+                <section className="panel" aria-labelledby="municipal-panel-title">
+                  <h2 id="municipal-panel-title">Municipal overview</h2>
+                  <p className="muted">
+                    This account does not use the end-user rental dashboard.
+                  </p>
+                </section>
+              )
             )}
-          </section>
+          </>
         )}
+<<<<<<< HEAD
 
         <a className="dashboard-link" href="/">
           Back to Kartylicious <span aria-hidden="true">↗</span>
@@ -89,9 +126,11 @@ function DashboardPage({ username }) {
         <button className="dashboard-link" type="button" onClick={handleLogout}>
           Logout
         </button>
+=======
+>>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
       </main>
 
-      <footer className="site-footer">
+      <footer className="app-footer">
         <span>KARTYLICIOUS</span>
         <span>MADE TO MOVE YOU</span>
       </footer>

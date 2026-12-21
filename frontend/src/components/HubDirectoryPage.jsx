@@ -1,6 +1,11 @@
+<<<<<<< HEAD
 import { useEffect, useRef, useState } from 'react'
 import { getHub, getHubs } from '../api/hubsApi.js'
+=======
+import { useEffect, useState } from 'react'
+>>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
 import { cancelBooking, createBooking, getActiveBookings } from '../api/bookingsApi.js'
+import { getHub, getHubs } from '../api/hubsApi.js'
 import { endRide, getActiveRide, startRide } from '../api/ridesApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 import FareBreakdown, { formatCharge } from './FareBreakdown.jsx'
@@ -11,6 +16,10 @@ function currentDateTimeLocal() {
   const now = new Date()
   const pad = (value) => String(value).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
+
+function statusSlug(status) {
+  return String(status || '').toLowerCase().replaceAll(' ', '-')
 }
 
 function HubDirectoryPage() {
@@ -72,6 +81,17 @@ function HubDirectoryPage() {
     }
   }
 
+  async function refreshActiveBookings() {
+    const result = await getActiveBookings(token)
+    setActiveBookings(result)
+  }
+
+  async function refreshRentalData() {
+    await refreshActiveBookings()
+    setHubRefresh((revision) => revision + 1)
+    setHubs(await getHubs(token))
+  }
+
   async function startSelectedRide(hubId, kartId, bookingId) {
     if (ride || isLoadingRide || isStartingRide) return
     setIsStartingRide(true)
@@ -116,17 +136,6 @@ function HubDirectoryPage() {
     }
   }
 
-  async function refreshActiveBookings() {
-    const result = await getActiveBookings(token)
-    setActiveBookings(result)
-  }
-
-  async function refreshRentalData() {
-    await refreshActiveBookings()
-    setHubRefresh((revision) => revision + 1)
-    setHubs(await getHubs(token))
-  }
-
   function faultSubmitted(message, category) {
     setReportKartId(null)
     setFaultMessage(message)
@@ -164,6 +173,7 @@ function HubDirectoryPage() {
     const signature = `${selectedHubId}|${selectedKartId}|${startsAt}|${duration}`
     const key = idempotencyKeyFor(bookingKey, signature)
     try {
+<<<<<<< HEAD
       const result = await createBooking({
         hubId: selectedHubId,
         kartId: selectedKartId,
@@ -171,6 +181,17 @@ function HubDirectoryPage() {
         endsAt: end.toISOString(),
       }, token, key)
       bookingKey.current = null
+=======
+      const result = await createBooking(
+        {
+          hubId: selectedHubId,
+          kartId: selectedKartId,
+          startsAt: start.toISOString(),
+          endsAt: end.toISOString(),
+        },
+        token,
+      )
+>>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
       setBookingMessage(result.message)
       setSelectedKartId('')
       await refreshRentalData()
@@ -228,7 +249,9 @@ function HubDirectoryPage() {
       .finally(() => {
         if (current) setIsLoadingRide(false)
       })
-    return () => { current = false }
+    return () => {
+      current = false
+    }
   }, [token])
 
   useEffect(() => {
@@ -260,28 +283,53 @@ function HubDirectoryPage() {
     }
   }, [selectedHubId, token, hubRefresh])
 
+  const selectedKart = hub?.karts.find((kart) => kart.id === selectedKartId)
+
   return (
-    <section className="hub-directory" aria-labelledby="hub-directory-title">
-      <div className="hub-directory__heading">
+    <section className="directory" aria-labelledby="hub-directory-title">
+      <div className="section-head">
         <div>
           <p className="eyebrow">YOUR CITY, READY TO RIDE</p>
           <h2 id="hub-directory-title">Find your mini-kart</h2>
-          <p>Choose a municipal hub to see its fleet and battery levels.</p>
+          <p className="section-head__copy">
+            Choose a municipal hub to see its fleet and battery levels.
+          </p>
         </div>
-        <span className="battery-rule">Minimum charge for booking: 20%</span>
+        <span className="rule-chip">Minimum charge for booking: 20%</span>
       </div>
 
-      {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
-      {bookingMessage && <p className="hub-message" role="status">{bookingMessage}</p>}
-      {bookingError && <p className="hub-message hub-message--error" role="alert">{bookingError}</p>}
-      {rideError && <p className="hub-message hub-message--error" role="alert">{rideError}</p>}
-      {faultMessage && <p className="hub-message" role="status">{faultMessage}</p>}
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {error}
+        </p>
+      )}
+      {bookingMessage && (
+        <p className="alert alert--success" role="status">
+          {bookingMessage}
+        </p>
+      )}
+      {bookingError && (
+        <p className="alert alert--error" role="alert">
+          {bookingError}
+        </p>
+      )}
+      {rideError && (
+        <p className="alert alert--error" role="alert">
+          {rideError}
+        </p>
+      )}
+      {faultMessage && (
+        <p className="alert alert--success" role="status">
+          {faultMessage}
+        </p>
+      )}
 
       {ride && (
-        <section aria-labelledby="active-ride-title" className="active-ride" role="status">
-          <div>
+        <section className="ride-card" role="status" aria-labelledby="active-ride-title">
+          <div className="ride-card__info">
             <p className="eyebrow">RIDE IN PROGRESS</p>
-            <h3 id="active-ride-title">{ride.kartId} is ready to go</h3>
+            <h3 id="active-ride-title">{ride.kartId} is on the move</h3>
+            <RideTimer startedAt={ride.startedAt} />
             <div className="active-trip__details">
               <span>Pickup hub {hubName(ride.hubId)}</span>
               <span>
@@ -290,7 +338,7 @@ function HubDirectoryPage() {
                   : `Estimated current cost ${formatCharge(ride.estimatedCharge)}`}
               </span>
               <button
-                className="trip-start"
+                className="btn btn--ghost btn--sm"
                 disabled={isRefreshingEstimate || isEndingRide}
                 onClick={refreshEstimate}
                 type="button"
@@ -299,6 +347,7 @@ function HubDirectoryPage() {
               </button>
             </div>
           </div>
+<<<<<<< HEAD
           <RideTimer startedAt={ride.startedAt} />
           <label className="active-ride__destination">
             Destination hub
@@ -335,48 +384,99 @@ function HubDirectoryPage() {
             <p className="ride-receipt__total">
               Final charge: {formatCharge(completedRide.finalCharge)}
             </p>
+=======
+          <div className="ride-card__actions">
+            <label className="field">
+              Destination hub
+              <select value={endHubId} onChange={(event) => setEndHubId(event.target.value)}>
+                <option value="">Choose a municipal hub</option>
+                {hubs.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="btn btn--danger"
+              disabled={isEndingRide || !endHubId}
+              onClick={endActiveRide}
+              type="button"
+            >
+              {isEndingRide ? 'Ending ride…' : 'End Ride'}
+            </button>
+>>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
           </div>
         </section>
       )}
 
-      <section aria-labelledby="active-trips-title" className="active-trips">
-        <h3 id="active-trips-title">Active trips</h3>
+      {completedRide && (
+        <section className="ride-card ride-card--done" role="status" aria-label="Ride completed">
+          <div className="ride-card__info">
+            <p className="eyebrow">RIDE COMPLETED</p>
+            <h3>{completedRide.message || 'Ride completed'}</h3>
+            <div className="ride-receipt">
+              {completedRide.fare && <FareBreakdown fare={completedRide.fare} />}
+              <p className="ride-card__charge">
+                Final charge: {formatCharge(completedRide.finalCharge)}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className="active-trips" role="region" aria-labelledby="active-trips-title">
+        <div className="section-subhead">
+          <h3 id="active-trips-title">Active trips</h3>
+          {activeBookings.length > 0 && (
+            <span className="count-chip">
+              {activeBookings.length} {activeBookings.length === 1 ? 'trip' : 'trips'}
+            </span>
+          )}
+        </div>
         {activeBookings.length === 0 ? (
-          !ride && !isLoadingRide && <p className="hub-message">No active trips.</p>
+          !ride && !isLoadingRide && <p className="muted">No active trips.</p>
         ) : (
-          <ul>
+          <ul className="trip-list">
             {activeBookings.map((booking) => (
-              <li className="active-booking" key={booking.id}>
-                <div className="active-trip__details">
-                  <strong>{booking.kartId}</strong>
-                  <span>Pickup hub {hubName(booking.hubId)}</span>
+              <li className="trip-item" key={booking.id}>
+                <div className="trip-item__main">
+                  <span className="trip-item__kart">{booking.kartId}</span>
+                  <span className="trip-item__meta">Pickup hub {hubName(booking.hubId)}</span>
                   {booking.projectedCharge != null && (
-                    <span>Projected reservation cost {formatCharge(booking.projectedCharge)}</span>
+                    <span className="trip-item__meta">
+                      Projected reservation cost {formatCharge(booking.projectedCharge)}
+                    </span>
                   )}
+                  <span className="pill pill--reserved">
+                    {booking.status === 'ACTIVE' ? 'Reserved' : booking.status}
+                  </span>
                 </div>
-                <span className="active-trip__actions">
-                  <span>{booking.status === 'ACTIVE' ? 'Reserved' : booking.status}</span>
-                  {booking.status === 'ACTIVE' && (
+                {booking.status === 'ACTIVE' && (
+                  <div className="trip-item__actions">
                     <button
-                      className="trip-start"
-                      disabled={!!ride || isLoadingRide || isStartingRide || cancellingBookingId !== null}
+                      className="btn btn--primary btn--sm"
+                      disabled={
+                        Boolean(ride) ||
+                        isLoadingRide ||
+                        isStartingRide ||
+                        cancellingBookingId !== null
+                      }
                       onClick={() => startSelectedRide(booking.hubId, booking.kartId, booking.id)}
                       type="button"
                     >
                       {isStartingRide ? 'Starting…' : 'Start Ride'}
                     </button>
-                  )}
-                  {booking.status === 'ACTIVE' && (
                     <button
-                      className="trip-start"
+                      className="btn btn--ghost btn--sm"
                       disabled={isStartingRide || cancellingBookingId !== null}
                       onClick={() => cancelReservation(booking)}
                       type="button"
                     >
                       {cancellingBookingId === booking.id ? 'Cancelling…' : 'Cancel Reservation'}
                     </button>
-                  )}
-                </span>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -386,10 +486,12 @@ function HubDirectoryPage() {
       <TripHistory key={token} token={token} hubName={hubName} lastCompletedRideId={lastCompletedRideId} />
 
       {isLoadingHubs ? (
-        <p className="hub-message" role="status">Loading municipal hubs…</p>
+        <p className="screen-loader" role="status">
+          Loading municipal hubs…
+        </p>
       ) : (
         <div className="hub-browser">
-          <nav className="hub-list" aria-label="Municipal hubs">
+          <nav className="hub-nav" aria-label="Municipal hubs">
             {hubs.map((item) => (
               <button
                 aria-pressed={selectedHubId === item.id}
@@ -400,118 +502,163 @@ function HubDirectoryPage() {
               >
                 <span className="hub-option__name">{item.name}</span>
                 <span className="hub-option__address">{item.address}</span>
-                <span className="hub-option__count">
-                  {item.availableKartCount} {item.availableKartCount === 1 ? 'kart' : 'karts'} available
+                <span className="hub-option__meta">
+                  {item.availableKartCount} {item.availableKartCount === 1 ? 'kart' : 'karts'}{' '}
+                  available
                 </span>
               </button>
             ))}
           </nav>
 
-          <div className="hub-details" aria-live="polite">
+          <div className="hub-panel" aria-live="polite">
             {isLoadingHub ? (
-              <p className="hub-message" role="status">Loading karts…</p>
+              <p className="muted" role="status">
+                Loading karts…
+              </p>
             ) : hub ? (
               <>
-                <div className="hub-details__heading">
+                <div className="hub-panel__head">
                   <div>
                     <p className="eyebrow">MUNICIPAL HUB</p>
                     <h3>{hub.name}</h3>
-                    <p>{hub.address}</p>
+                    <p className="hub-panel__address">{hub.address}</p>
                   </div>
-                  <span className="fleet-count">{hub.karts.length} karts</span>
+                  <span className="count-chip">
+                    {hub.karts.length} {hub.karts.length === 1 ? 'kart' : 'karts'}
+                  </span>
                 </div>
 
                 {hub.karts.every((kart) => !kart.selectable) && (
-                  <p className="empty-fleet" role="status">
+                  <p className="empty-state" role="status">
                     No karts are currently available at this location.
                   </p>
                 )}
 
-                <div className="kart-list">
-                  {hub.karts.map((kart) => (
-                    <article
-                      aria-label={kart.id}
-                      className={`kart-card${kart.selectable ? '' : ' kart-card--unavailable'}${selectedKartId === kart.id ? ' kart-card--selected' : ''}`}
-                      key={kart.id}
-                    >
-                      <div className="kart-card__topline">
-                        <div>
-                          <p className="kart-card__id">{kart.id}</p>
-                          <h4>{kart.name}</h4>
+                <div className="kart-grid">
+                  {hub.karts.map((kart) => {
+                    const isSelected = selectedKartId === kart.id
+                    return (
+                      <article
+                        aria-label={kart.id}
+                        className={`kart-card${kart.selectable ? '' : ' kart-card--unavailable'}${isSelected ? ' kart-card--selected' : ''}`}
+                        key={kart.id}
+                      >
+                        <header className="kart-card__top">
+                          <div className="kart-card__identity">
+                            <p className="kart-card__id">{kart.id}</p>
+                            <h4>{kart.name}</h4>
+                          </div>
+                          <span className={`status-pill status-pill--${statusSlug(kart.status)}`}>
+                            {kart.status}
+                          </span>
+                        </header>
+
+                        <div className="battery" aria-label={`Battery ${kart.batteryLevel}%`}>
+                          <div className="battery__label">
+                            <span>Battery</span>
+                            <strong>{kart.batteryLevel}%</strong>
+                          </div>
+                          <div className="battery__track" aria-hidden="true">
+                            <span
+                              className={`battery__fill${kart.batteryLevel < 20 ? ' battery__fill--low' : ''}`}
+                              style={{ width: `${Math.max(0, Math.min(100, kart.batteryLevel))}%` }}
+                            />
+                          </div>
                         </div>
-                        <span className={`availability availability--${kart.status.toLowerCase().replaceAll(' ', '-')}`}>
-                          {kart.status}
-                        </span>
-                      </div>
-                      <div className="battery-level" aria-label={`Battery ${kart.batteryLevel}%`}>
-                        <span>Battery</span>
-                        <strong>{kart.batteryLevel}%</strong>
-                        <span className="battery-track" aria-hidden="true">
-                          <span style={{ width: `${kart.batteryLevel}%` }} />
-                        </span>
-                      </div>
+
+                        <div className="kart-card__actions">
+                          <button
+                            aria-pressed={isSelected}
+                            className="btn btn--primary btn--sm"
+                            disabled={!kart.selectable}
+                            onClick={() => setSelectedKartId(kart.id)}
+                            type="button"
+                          >
+                            {isSelected ? 'Selected' : 'Select kart'}
+                          </button>
+                          {kart.selectable && (
+                            <button
+                              className="btn btn--accent btn--sm"
+                              disabled={Boolean(ride) || isLoadingRide || isStartingRide}
+                              onClick={() => startSelectedRide(selectedHubId, kart.id)}
+                              type="button"
+                            >
+                              {isStartingRide ? 'Starting…' : 'Start Ride'}
+                            </button>
+                          )}
+                          {reportKartId !== kart.id && (
+                            <button
+                              className="btn btn--ghost btn--sm"
+                              onClick={() => {
+                                setFaultMessage('')
+                                setReportKartId(kart.id)
+                              }}
+                              type="button"
+                            >
+                              Report Fault
+                            </button>
+                          )}
+                        </div>
+
+                        {reportKartId === kart.id && (
+                          <FaultReportForm
+                            kartId={kart.id}
+                            token={token}
+                            onCancel={() => setReportKartId(null)}
+                            onSubmitted={faultSubmitted}
+                          />
+                        )}
+                      </article>
+                    )
+                  })}
+                </div>
+
+                {selectedKart && (
+                  <div className="booking-panel">
+                    <div className="booking-panel__head">
+                      <p className="eyebrow">READY WHEN YOU ARE</p>
+                      <h4>Book {selectedKart.name}</h4>
+                      <p className="muted">Choose a start time and a duration of up to 60 minutes.</p>
+                    </div>
+                    <div className="booking-panel__fields">
+                      <label className="field">
+                        Start time
+                        <input
+                          min={currentDateTimeLocal()}
+                          type="datetime-local"
+                          value={startsAt}
+                          onChange={(event) => setStartsAt(event.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        Duration (minutes)
+                        <input
+                          min="1"
+                          max="60"
+                          type="number"
+                          value={duration}
+                          onChange={(event) => setDuration(event.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="booking-panel__actions">
                       <button
-                        aria-pressed={selectedKartId === kart.id}
-                        className="kart-select"
-                        disabled={!kart.selectable}
-                        onClick={() => setSelectedKartId(kart.id)}
+                        className="btn btn--primary"
+                        disabled={isBooking || !startsAt}
+                        onClick={bookSelectedKart}
                         type="button"
                       >
-                        {selectedKartId === kart.id ? 'Selected' : 'Select kart'}
+                        {isBooking ? 'Confirming…' : 'Confirm booking'}
                       </button>
-                      {kart.selectable && (
-                        <button
-                          className="kart-start"
-                          disabled={!!ride || isLoadingRide || isStartingRide}
-                          onClick={() => startSelectedRide(selectedHubId, kart.id)}
-                          type="button"
-                        >
-                          {isStartingRide ? 'Starting…' : 'Start Ride'}
-                        </button>
-                      )}
-                      {!kart.selectable && kart.status === 'Available' && (
-                        <p className="kart-card__note">Not eligible for booking</p>
-                      )}
-                      {reportKartId === kart.id ? (
-                        <FaultReportForm
-                          kartId={kart.id}
-                          token={token}
-                          onCancel={() => setReportKartId(null)}
-                          onSubmitted={faultSubmitted}
-                        />
-                      ) : (
-                        <button
-                          className="kart-start"
-                          onClick={() => {
-                            setFaultMessage('')
-                            setReportKartId(kart.id)
-                          }}
-                          type="button"
-                        >
-                          Report Fault
-                        </button>
-                      )}
-                    </article>
-                  ))}
-                </div>
-                {selectedKartId && (
-                  <div className="booking-panel">
-                    <div className="booking-panel__heading">
-                      <p className="eyebrow">READY WHEN YOU ARE</p>
-                      <h4>Book your selected mini-kart</h4>
-                      <p className="booking-panel__hint">Choose a window of up to 60 minutes.</p>
+                      <button
+                        className="btn btn--ghost"
+                        disabled={isBooking}
+                        onClick={() => setSelectedKartId('')}
+                        type="button"
+                      >
+                        Clear selection
+                      </button>
                     </div>
-                    <label>
-                      Start time
-                      <input min={currentDateTimeLocal()} type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
-                    </label>
-                    <label>
-                      Duration (minutes)
-                      <input min="1" max="60" type="number" value={duration} onChange={(event) => setDuration(event.target.value)} />
-                    </label>
-                    <button className="booking-confirm" disabled={isBooking || !startsAt} onClick={bookSelectedKart} type="button">
-                      {isBooking ? 'Confirming…' : 'Confirm booking'}
-                    </button>
                   </div>
                 )}
               </>
