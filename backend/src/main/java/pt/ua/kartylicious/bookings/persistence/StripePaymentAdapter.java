@@ -29,6 +29,7 @@ import org.springframework.stereotype.Repository;
 import pt.ua.kartylicious.bookings.PaymentMethodValidationException;
 import pt.ua.kartylicious.bookings.port.PaymentMethodSummary;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.payments.DepositAmount;
 import pt.ua.kartylicious.payments.PaymentProperties;
 import pt.ua.kartylicious.payments.persistence.PaymentCustomerEntity;
 import pt.ua.kartylicious.payments.persistence.PaymentInstrumentEntity;
@@ -39,8 +40,6 @@ import pt.ua.kartylicious.payments.persistence.PaymentStore;
 @ConditionalOnProperty(name = "payment.provider", havingValue = "stripe")
 public class StripePaymentAdapter implements PaymentPort {
   private static final Logger LOGGER = LoggerFactory.getLogger(StripePaymentAdapter.class);
-  private static final long DEPOSIT_AMOUNT_MINOR = 2000L;
-
   private final PaymentStore store;
   private final PaymentProperties properties;
   private final Clock clock;
@@ -377,7 +376,7 @@ public class StripePaymentAdapter implements PaymentPort {
     if ("requires_capture".equals(intent.getStatus())) {
       var amount = intent.getAmount() == null ? -1 : intent.getAmount();
       var currency = intent.getCurrency();
-      if (amount != DEPOSIT_AMOUNT_MINOR
+      if (amount < DepositAmount.MINIMUM_MINOR
           || !properties.getCurrency().equalsIgnoreCase(currency)) {
         return AuthorizationResult.unknown(intent.getId());
       }

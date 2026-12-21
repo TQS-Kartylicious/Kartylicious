@@ -17,8 +17,6 @@ import pt.ua.kartylicious.payments.persistence.PaymentStore;
 /** Creates durable authorization attempts and reconciles them with the provider. */
 @Service
 public class DepositAuthorizationService {
-  public static final long SECURITY_DEPOSIT_MINOR = 2000L;
-
   private final PaymentPort paymentPort;
   private final PaymentStore store;
   private final PaymentAttemptService attempts;
@@ -72,7 +70,7 @@ public class DepositAuthorizationService {
                   preparation.attempt().getBookingId(),
                   preparation.attempt().getRideId(),
                   preparation.authorization().getGeneration(),
-                  SECURITY_DEPOSIT_MINOR,
+                  preparation.attempt().getDepositAmountMinor(),
                   properties.getCurrency(),
                   preparation.operation().getIdempotencyKey()));
     } catch (RuntimeException exception) {
@@ -174,10 +172,14 @@ public class DepositAuthorizationService {
     return persist(attemptId, authorizationId, null, result);
   }
 
-  public void release(UUID attemptId, UUID authorizationId) {
+  public boolean release(UUID attemptId, UUID authorizationId) {
     var authorization = store.findAuthorization(authorizationId).orElse(null);
-    if (authorization == null || !authorization.getStatus().open()) {
-      return;
+    if (authorization == null) {
+      return true;
+    }
+    if (!authorization.getStatus().open()) {
+      return authorization.getStatus() == AuthorizationStatus.RELEASED
+          || authorization.getStatus() == AuthorizationStatus.EXPIRED;
     }
     final ReleaseResult release = releaseProvider(authorization.getProviderIntentId());
     transactions.writeVoid(
@@ -199,6 +201,7 @@ public class DepositAuthorizationService {
             store.saveAttempt(attempt);
           }
         });
+    return release.released();
   }
 
   private ReleaseResult releaseProvider(String providerIntentId) {
@@ -241,7 +244,7 @@ public class DepositAuthorizationService {
                       attempt.getBookingId(),
                       attempt.getRideId(),
                       generation,
-                      SECURITY_DEPOSIT_MINOR,
+                       attempt.getDepositAmountMinor(),
                       properties.getCurrency(),
                       paymentPort.providerName(),
                       null,
@@ -265,7 +268,7 @@ public class DepositAuthorizationService {
                                   attempt.getRideId(),
                                   PaymentOperationType.AUTHORIZE_DEPOSIT,
                                   savedAuthorization.getGeneration(),
-                                  SECURITY_DEPOSIT_MINOR,
+                                   savedAuthorization.getAmountMinor(),
                                   properties.getCurrency(),
                                   operationKey,
                                   paymentPort.providerName(),

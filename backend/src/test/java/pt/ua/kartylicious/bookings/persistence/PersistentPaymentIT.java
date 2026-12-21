@@ -256,6 +256,57 @@ class PersistentPaymentIT {
 
   @Test
   @Requirement({"KARTY-42", "BR7"})
+  void riderSelectedDepositCapsCaptureAndChargesAnyFareOverage() {
+    configurePaymentMethod(USER);
+    var ride =
+        rides
+            .start(
+                new RideRequest(HUB, KART, null, new BigDecimal("5.00")),
+                USER,
+                newKey())
+            .id();
+    prepareReturn(ride, 50);
+
+    var completion = rides.end(ride, new RideCompletionRequest(HUB), USER);
+
+    assertThat(
+            jdbc.queryForObject(
+                "select amount_minor from payment_authorization_generations where ride_id = ?",
+                Long.class,
+                ride))
+        .isEqualTo(500L);
+    assertThat(completion.finalCharge()).isEqualByComparingTo("27.00");
+    assertThat(completion.settled()).isTrue();
+    assertThat(settlementLong(ride, "deposit_captured_minor")).isEqualTo(500L);
+    assertThat(settlementLong(ride, "additional_charge_minor")).isEqualTo(2200L);
+    assertThat(settlementLong(ride, "released_minor")).isZero();
+    assertThat(settlementLong(ride, "paid_minor")).isEqualTo(2700L);
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void rejectsDepositsBelowFiveEurosBeforeCreatingPaymentAttempt() {
+    configurePaymentMethod(USER);
+
+    assertThatThrownBy(
+            () ->
+                bookings.book(
+                    new BookingRequest(
+                        HUB,
+                        KART,
+                        NOW.plusSeconds(600),
+                        NOW.plusSeconds(1200),
+                        new BigDecimal("4.99")),
+                    USER,
+                    newKey()))
+        .hasMessage("The minimum deposit is €5.00.");
+
+    assertThat(count("payment_attempts")).isZero();
+    assertThat(count("payment_authorization_generations")).isZero();
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
   void expiredAuthorizationIsReconciledAndChargedInFullOffSession() {
     configurePaymentMethod(USER);
     var ride = rides.start(new RideRequest(HUB, KART), USER, newKey()).id();

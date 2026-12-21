@@ -34,6 +34,11 @@ function DashboardPage({ username }) {
             {user?.role && (
               <span className="role-badge">{ROLE_LABELS[user.role] || user.role}</span>
             )}
+            {isEndUser && (
+              <a className="btn btn--ghost btn--sm" href="/account/payment-method">
+                Payment Settings
+              </a>
+            )}
             <button className="btn btn--ghost btn--sm" type="button" onClick={handleLogout}>
               Logout
             </button>
@@ -108,26 +113,6 @@ function DashboardPage({ username }) {
             )}
           </>
         )}
-<<<<<<< HEAD
-
-        <a className="dashboard-link" href="/">
-          Back to Kartylicious <span aria-hidden="true">↗</span>
-        </a>
-        {isEndUser && (
-          <a className="dashboard-link" href="/account/payment-method">
-            Payment Settings
-          </a>
-        )}
-        {user?.role === 'ADMIN' && (
-          <a className="dashboard-link" href="/admin/users">
-            User management
-          </a>
-        )}
-        <button className="dashboard-link" type="button" onClick={handleLogout}>
-          Logout
-        </button>
-=======
->>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
       </main>
 
       <footer className="app-footer">

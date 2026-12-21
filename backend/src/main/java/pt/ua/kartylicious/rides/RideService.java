@@ -1,5 +1,6 @@
 package pt.ua.kartylicious.rides;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -23,6 +24,7 @@ import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
 import pt.ua.kartylicious.payments.AuthorizationStatus;
 import pt.ua.kartylicious.payments.DepositAuthorizationService;
+import pt.ua.kartylicious.payments.DepositAmount;
 import pt.ua.kartylicious.payments.PaymentAttemptService;
 import pt.ua.kartylicious.payments.PaymentAttemptState;
 import pt.ua.kartylicious.payments.PaymentAttemptType;
@@ -80,6 +82,17 @@ public class RideService {
     this.clock = clock;
   }
 
+  public DepositQuoteResponse depositQuote(BigDecimal amount) {
+    long amountMinor;
+    try {
+      amountMinor = DepositAmount.toMinorUnits(amount);
+    } catch (IllegalArgumentException exception) {
+      throw new RideValidationException(exception.getMessage());
+    }
+    return new DepositQuoteResponse(
+        BigDecimal.valueOf(amountMinor, 2), fareCalculator.estimatedMinutes(amountMinor));
+  }
+
   @Transactional(readOnly = true)
   public Optional<RideResponse> activeRide(UUID userId) {
     return rideRepository.findActiveByUser(userId).stream()
@@ -107,8 +120,20 @@ public class RideService {
     if (idempotencyKey == null || idempotencyKey.isBlank()) {
       throw new RideValidationException("An Idempotency-Key header is required.");
     }
+    long depositAmountMinor;
+    try {
+      depositAmountMinor =
+          DepositAmount.toMinorUnits(
+              request.depositAmount() == null ? DepositAmount.DEFAULT : request.depositAmount());
+    } catch (IllegalArgumentException exception) {
+      throw new RideValidationException(exception.getMessage());
+    }
     var payloadHash =
-        payloadHash(request.hubId(), request.kartId(), request.bookingId());
+        payloadHash(
+            request.hubId(),
+            request.kartId(),
+            request.bookingId(),
+            request.bookingId() == null ? depositAmountMinor : 0);
 
     var attempt = attempts.findByKey(userId, idempotencyKey).orElse(null);
     if (attempt != null
@@ -146,6 +171,7 @@ public class RideService {
                         PaymentAttemptType.IMMEDIATE_RIDE,
                         request.hubId(),
                         request.kartId(),
+                        depositAmountMinor,
                         proposedAttemptId);
                 if (reservation != null) {
                   created = attempts.attachBooking(created.getId(), reservation.id());
@@ -520,14 +546,17 @@ public class RideService {
         calculateFare(ride, clock.instant()).map(RideFare::total).orElse(null));
   }
 
-  private String payloadHash(String hubId, String kartId, UUID bookingId) {
+  private String payloadHash(
+      String hubId, String kartId, UUID bookingId, long depositAmountMinor) {
     try {
       var digest = MessageDigest.getInstance("SHA-256");
+      var canonical = hubId + "|" + kartId + "|" + bookingId;
+      if (bookingId == null && depositAmountMinor != DepositAmount.DEFAULT_MINOR) {
+        canonical += "|" + depositAmountMinor;
+      }
       return HexFormat.of()
           .formatHex(
-              digest.digest(
-                  (hubId + "|" + kartId + "|" + bookingId)
-                      .getBytes(StandardCharsets.UTF_8)));
+              digest.digest(canonical.getBytes(StandardCharsets.UTF_8)));
     } catch (NoSuchAlgorithmException exception) {
       throw new IllegalStateException(exception);
     }

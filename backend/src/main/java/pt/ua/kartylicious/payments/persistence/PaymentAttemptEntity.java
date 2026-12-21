@@ -10,6 +10,7 @@ import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.UUID;
+import pt.ua.kartylicious.payments.DepositAmount;
 import pt.ua.kartylicious.payments.PaymentAttemptState;
 import pt.ua.kartylicious.payments.PaymentAttemptType;
 
@@ -46,6 +47,9 @@ public class PaymentAttemptEntity {
 
   @Column(name = "kart_id", length = 128)
   private String kartId;
+
+  @Column(name = "deposit_amount_minor", nullable = false)
+  private long depositAmountMinor;
 
   @Column(name = "booking_id")
   private UUID bookingId;
@@ -86,6 +90,28 @@ public class PaymentAttemptEntity {
       String hubId,
       String kartId,
       Instant now) {
+    this(
+        id,
+        userId,
+        idempotencyKey,
+        payloadHash,
+        type,
+        hubId,
+        kartId,
+        DepositAmount.DEFAULT_MINOR,
+        now);
+  }
+
+  public PaymentAttemptEntity(
+      UUID id,
+      UUID userId,
+      String idempotencyKey,
+      String payloadHash,
+      PaymentAttemptType type,
+      String hubId,
+      String kartId,
+      long depositAmountMinor,
+      Instant now) {
     this.id = id;
     this.userId = userId;
     this.idempotencyKey = idempotencyKey;
@@ -93,6 +119,7 @@ public class PaymentAttemptEntity {
     this.type = type;
     this.hubId = hubId;
     this.kartId = kartId;
+    this.depositAmountMinor = depositAmountMinor;
     this.state = PaymentAttemptState.CREATED;
     this.createdAt = now;
     this.updatedAt = now;
@@ -128,6 +155,10 @@ public class PaymentAttemptEntity {
 
   public String getKartId() {
     return kartId;
+  }
+
+  public long getDepositAmountMinor() {
+    return depositAmountMinor;
   }
 
   public UUID getBookingId() {

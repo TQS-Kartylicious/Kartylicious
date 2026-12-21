@@ -40,6 +40,7 @@ class SettlementServiceTest {
   private static final UUID AUTHORIZATION = UUID.randomUUID();
 
   @Mock private PaymentPort paymentPort;
+  @Mock private DepositAuthorizationService deposits;
   @Mock private PaymentTransactionRunner transactions;
 
   private InMemoryStore store;
@@ -53,7 +54,12 @@ class SettlementServiceTest {
     properties.setCurrency("eur");
     settlements =
         new SettlementService(
-            paymentPort, store, transactions, Clock.fixed(NOW, ZoneOffset.UTC), properties);
+            paymentPort,
+            store,
+            deposits,
+            transactions,
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            properties);
     authorization = authorization(2000, NOW.plusSeconds(3600));
     store.authorizations.put(AUTHORIZATION, authorization);
     lenient().when(paymentPort.providerName()).thenReturn("simulated");
@@ -100,6 +106,20 @@ class SettlementServiceTest {
     assertThat(outcome.settlement().getReleasedMinor()).isZero();
     assertThat(outcome.settlement().getAdditionalChargeMinor()).isZero();
     verify(paymentPort, never()).chargeOffSession(any());
+  }
+
+  @Test
+  @Requirement({"KARTY-42", "BR7"})
+  void zeroFareReleasesTheEntireAuthorizedDeposit() {
+    when(deposits.release(authorization.getAttemptId(), AUTHORIZATION)).thenReturn(true);
+
+    var outcome = settlements.settle(RIDE, USER, RIDE, 0);
+
+    assertThat(outcome.settled()).isTrue();
+    assertThat(outcome.settlement().getDepositCapturedMinor()).isZero();
+    assertThat(outcome.settlement().getReleasedMinor()).isEqualTo(2000L);
+    verify(deposits).release(authorization.getAttemptId(), AUTHORIZATION);
+    verify(paymentPort, never()).captureDeposit(any(), anyLong(), any());
   }
 
   @Test

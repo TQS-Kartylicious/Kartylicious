@@ -329,6 +329,12 @@ public class RideSteps {
   }
 
   private Locator history() {
+    var toggle =
+        page().getByRole(
+            AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Trip history"));
+    if (!"true".equals(toggle.getAttribute("aria-expanded"))) {
+      toggle.click();
+    }
     return page().getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Trip history"));
   }
 

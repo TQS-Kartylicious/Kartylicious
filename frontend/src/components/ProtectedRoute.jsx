@@ -4,7 +4,6 @@ import { replacePath } from '../navigation.js'
 
 function ProtectedRoute({ children }) {
   const { token, user, isSessionLoading } = useAuth()
-  const isAllowed = Boolean(token) && !isSessionLoading && Boolean(user)
 
   useEffect(() => {
     if (!isSessionLoading && (!token || !user)) {

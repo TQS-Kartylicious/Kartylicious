@@ -33,6 +33,34 @@ public class FareCalculator {
     return calculate(reservedDuration, false).total();
   }
 
+  public long estimatedMinutes(long depositMinor) {
+    var deposit = BigDecimal.valueOf(depositMinor, 2);
+    var base = roundToCents(rules.getBaseFare());
+    var perMinute = rules.getPerMinuteRate();
+    var rideLimit = rules.getMaximumRideDurationMinutes();
+
+    if (deposit.compareTo(base) < 0) {
+      return 0;
+    }
+    if (perMinute.signum() == 0) {
+      return rideLimit;
+    }
+
+    var minutesBeforeOvertime =
+        deposit.subtract(base).divide(perMinute, 0, RoundingMode.FLOOR).longValue();
+    if (minutesBeforeOvertime <= rideLimit) {
+      return Math.max(0, minutesBeforeOvertime);
+    }
+
+    var minutesAfterOvertime =
+        deposit
+            .subtract(base)
+            .subtract(rules.getOvertimeFee())
+            .divide(perMinute, 0, RoundingMode.FLOOR)
+            .longValue();
+    return Math.max(rideLimit, minutesAfterOvertime);
+  }
+
   private BigDecimal roundToCents(BigDecimal amount) {
     return amount.setScale(2, RoundingMode.HALF_UP);
   }

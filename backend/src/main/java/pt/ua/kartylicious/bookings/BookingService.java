@@ -21,6 +21,7 @@ import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
 import pt.ua.kartylicious.payments.DepositAuthorizationService;
+import pt.ua.kartylicious.payments.DepositAmount;
 import pt.ua.kartylicious.payments.PaymentAttemptService;
 import pt.ua.kartylicious.payments.PaymentAttemptState;
 import pt.ua.kartylicious.payments.PaymentAttemptType;
@@ -73,12 +74,21 @@ public class BookingService {
       throw new BookingValidationException("An Idempotency-Key header is required.");
     }
     validateDuration(request.startsAt(), request.endsAt());
+    long depositAmountMinor;
+    try {
+      depositAmountMinor =
+          DepositAmount.toMinorUnits(
+              request.depositAmount() == null ? DepositAmount.DEFAULT : request.depositAmount());
+    } catch (IllegalArgumentException exception) {
+      throw new BookingValidationException(exception.getMessage());
+    }
     var startsAt = atStoragePrecision(request.startsAt());
     var endsAt = atStoragePrecision(request.endsAt());
     if (!endsAt.isAfter(startsAt)) {
       throw new BookingValidationException("Booking duration must be positive.");
     }
-    var payloadHash = payloadHash(request.hubId(), request.kartId(), startsAt, endsAt);
+    var payloadHash =
+        payloadHash(request.hubId(), request.kartId(), startsAt, endsAt, depositAmountMinor);
 
     var attempt =
         attempts
@@ -109,6 +119,7 @@ public class BookingService {
                         PaymentAttemptType.BOOKING,
                         request.hubId(),
                         request.kartId(),
+                        depositAmountMinor,
                         proposedAttemptId);
                 return attempts.attachBooking(created.getId(), UUID.randomUUID());
               });
@@ -302,10 +313,14 @@ public class BookingService {
     return instant.plusNanos(500).truncatedTo(ChronoUnit.MICROS);
   }
 
-  private String payloadHash(String hubId, String kartId, Instant startsAt, Instant endsAt) {
+  private String payloadHash(
+      String hubId, String kartId, Instant startsAt, Instant endsAt, long depositAmountMinor) {
     try {
       var digest = MessageDigest.getInstance("SHA-256");
       var canonical = hubId + "|" + kartId + "|" + startsAt + "|" + endsAt;
+      if (depositAmountMinor != DepositAmount.DEFAULT_MINOR) {
+        canonical += "|" + depositAmountMinor;
+      }
       return HexFormat.of().formatHex(digest.digest(canonical.getBytes(StandardCharsets.UTF_8)));
     } catch (NoSuchAlgorithmException exception) {
       throw new IllegalStateException(exception);

@@ -2010,3 +2010,422 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- Payment settings ---------- */
+
+.payment-main {
+  gap: 1.5rem;
+}
+
+.payment-welcome {
+  min-height: 180px;
+}
+
+.payment-welcome__badge {
+  background: var(--color-lime);
+}
+
+.payment-welcome__badge span {
+  font-size: 2rem;
+}
+
+.payment-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.8fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.payment-panel {
+  min-width: 0;
+  padding: clamp(1.1rem, 2.5vw, 1.75rem);
+}
+
+.payment-panel__head {
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.payment-panel__head h2 {
+  margin-top: 0.2rem;
+}
+
+.payment-copy,
+.payment-form__intro p {
+  color: var(--color-ink-soft);
+}
+
+.payment-start {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  padding: 1.15rem 0 0.25rem;
+}
+
+.saved-card {
+  max-width: 440px;
+  min-height: 220px;
+  margin: 1rem 0 1.4rem;
+  padding: 1.3rem 1.45rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  color: #fff;
+  background:
+    radial-gradient(220px 150px at 100% 0%, rgba(199, 244, 100, 0.28), transparent 70%),
+    linear-gradient(135deg, #34233c, #20172b 72%);
+  box-shadow: var(--shadow-lg);
+}
+
+.saved-card__top,
+.saved-card__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.saved-card__chip {
+  width: 36px;
+  height: 27px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 7px;
+  background:
+    linear-gradient(90deg, transparent 47%, rgba(255, 255, 255, 0.35) 48% 51%, transparent 52%),
+    linear-gradient(0deg, transparent 45%, rgba(255, 255, 255, 0.35) 46% 52%, transparent 53%),
+    rgba(199, 244, 100, 0.18);
+}
+
+.saved-card__brand {
+  color: var(--color-lime);
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.saved-card__number {
+  font-family: var(--font-display);
+  font-size: clamp(1.2rem, 4vw, 1.55rem);
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+}
+
+.saved-card__bottom {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+}
+
+.payment-form {
+  display: grid;
+  gap: 1.15rem;
+  margin-top: 1rem;
+}
+
+.payment-form__intro {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.payment-simulated-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.payment-card-number {
+  grid-column: 1 / -1;
+}
+
+.payment-test-hint {
+  margin-left: 0.35rem;
+  color: var(--color-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.payment-card-field {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.payment-card-field__label {
+  color: var(--color-ink-soft);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.payment-card-field__mount {
+  min-height: 48px;
+  padding: 0.85rem 0.9rem;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.payment-card-field__mount:focus-within {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.13);
+}
+
+.payment-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.payment-disclosure {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin-top: 1.35rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-ink-muted);
+  font-size: 0.78rem;
+}
+
+.payment-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 100px;
+  color: var(--color-ink-soft);
+  font-weight: 700;
+}
+
+.payment-info {
+  position: relative;
+  overflow: hidden;
+  padding: 1.5rem;
+  border: 1px solid #e8efcf;
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(220px 180px at 100% 0%, rgba(255, 122, 61, 0.15), transparent 75%),
+    linear-gradient(145deg, #f8ffeb, #fffdf6);
+  box-shadow: var(--shadow-sm);
+}
+
+.payment-info__icon {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 1.1rem;
+  border: 3px solid #fff;
+  border-radius: 15px;
+  background: var(--color-lime);
+  color: #26350a;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.payment-info h2 {
+  margin: 0.2rem 0 1.1rem;
+  font-size: 1.55rem;
+}
+
+.payment-info ol {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.payment-info li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  align-items: start;
+  gap: 0.65rem;
+  color: var(--color-ink-soft);
+  font-size: 0.88rem;
+}
+
+.payment-info li > span {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--color-brand-strong);
+  font-weight: 900;
+}
+
+.payment-info__note {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #e2eacb;
+  color: var(--color-ink-muted);
+  font-size: 0.78rem;
+}
+
+/* ---------- Rider-selected deposit ---------- */
+
+.deposit-amount {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.65fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 0.9rem;
+  margin-top: 0.85rem;
+}
+
+.deposit-amount__input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.deposit-amount__input > span {
+  position: absolute;
+  left: 0.85rem;
+  color: var(--color-ink-muted);
+  font-weight: 800;
+}
+
+.deposit-amount__input input {
+  padding-left: 1.8rem;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.deposit-amount__estimate {
+  display: grid;
+  gap: 0.15rem;
+  min-height: 52px;
+  align-content: center;
+  color: var(--color-ink-soft);
+  font-size: 0.8rem;
+}
+
+.deposit-amount__estimate strong {
+  color: var(--color-success);
+  font-size: 0.93rem;
+}
+
+.booking-panel--ride {
+  border-color: #cfe799;
+  background:
+    radial-gradient(300px 150px at 100% 0%, rgba(199, 244, 100, 0.25), transparent 75%),
+    var(--color-surface);
+}
+
+/* ---------- Collapsible trip history ---------- */
+
+.trip-history {
+  padding: 0;
+}
+
+.trip-history__toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.35rem;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.trip-history__toggle > span:first-child {
+  display: grid;
+  gap: 0.12rem;
+}
+
+.trip-history__title {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.trip-history__subtitle {
+  color: var(--color-ink-muted);
+  font-size: 0.82rem;
+}
+
+.trip-history__toggle-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface-soft);
+  color: var(--color-brand-strong);
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+.trip-history__content {
+  padding: 0 1.35rem 1.35rem;
+}
+
+.trip-history__content > .muted,
+.trip-history__content > .payment-loading {
+  margin: 0;
+  padding: 1rem 0 0.3rem;
+}
+
+.trip-history__list {
+  margin-top: 0.25rem;
+}
+
+.trip-history__ride,
+.trip-history__receipt {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.trip-history__ride time,
+.trip-history__ride p,
+.trip-history__receipt > p:not(.ride-receipt__total) {
+  color: var(--color-ink-soft);
+  font-size: 0.83rem;
+}
+
+@media (max-width: 760px) {
+  .payment-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .payment-panel__head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .payment-info {
+    order: 2;
+  }
+}
+
+@media (max-width: 520px) {
+  .payment-simulated-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .payment-card-number {
+    grid-column: auto;
+  }
+
+  .deposit-amount {
+    grid-template-columns: 1fr;
+  }
+
+  .payment-welcome__badge {
+    display: none;
+  }
+
+  .app-header__right .role-badge {
+    display: none;
+  }
+}

@@ -17,6 +17,17 @@ export async function getActiveRide(token) {
   return response.json()
 }
 
+export async function getDepositQuote(amount, token) {
+  const response = await apiFetch(
+    `/api/rides/deposit-quote?amount=${encodeURIComponent(amount)}`,
+    {},
+    token,
+  )
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.message || 'We could not estimate this deposit.')
+  return body
+}
+
 export async function startRide(request, token, idempotencyKey) {
   const response = await apiFetch('/api/rides', {
     method: 'POST',

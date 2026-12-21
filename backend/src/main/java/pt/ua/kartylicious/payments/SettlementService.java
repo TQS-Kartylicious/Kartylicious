@@ -21,6 +21,7 @@ import pt.ua.kartylicious.payments.persistence.SettlementEntity;
 public class SettlementService {
   private final PaymentPort paymentPort;
   private final PaymentStore store;
+  private final DepositAuthorizationService deposits;
   private final PaymentTransactionRunner transactions;
   private final Clock clock;
   private final PaymentProperties properties;
@@ -28,11 +29,13 @@ public class SettlementService {
   public SettlementService(
       PaymentPort paymentPort,
       PaymentStore store,
+      DepositAuthorizationService deposits,
       PaymentTransactionRunner transactions,
       Clock clock,
       PaymentProperties properties) {
     this.paymentPort = paymentPort;
     this.store = store;
+    this.deposits = deposits;
     this.transactions = transactions;
     this.clock = clock;
     this.properties = properties;
@@ -59,19 +62,31 @@ public class SettlementService {
     if (settlement.getStatus() == SettlementStatus.SETTLED) {
       return new SettlementOutcome(settlement, true, "Payment settled.", null);
     }
+    var authorization = resolveAuthorization(rideId, paymentReferenceId).orElse(null);
     if (fareMinor <= 0) {
+      var released =
+          authorization == null
+              || deposits.release(authorization.getAttemptId(), authorization.getId());
       var settledWithoutCharge =
           transactions.write(
               () -> {
                 var current = store.findSettlement(rideId).orElseThrow();
                 current.refreshStatus(clock.instant());
+                if (released && authorization != null) {
+                  current.recordReleased(authorization.getAmountMinor(), clock.instant());
+                } else if (!released) {
+                  current.recordFailure(
+                      SettlementStatus.PENDING, "deposit_release_pending", clock.instant());
+                }
                 return store.saveSettlement(current);
               });
       return new SettlementOutcome(
-          settledWithoutCharge, true, "No fare is due for this ride.", null);
+          settledWithoutCharge,
+          released,
+          released ? "No fare is due; your deposit was released." : "Deposit release is pending.",
+          null);
     }
 
-    var authorization = resolveAuthorization(rideId, paymentReferenceId).orElse(null);
     if (authorization == null) {
       settlement = markFailure(rideId, SettlementStatus.FAILED, "no_authorization");
       return new SettlementOutcome(

@@ -122,7 +122,8 @@ class RideServiceTest {
       return null;
     }).when(transactions).writeVoid(any());
     lenient().when(attempts.findByKey(any(), any())).thenReturn(Optional.empty());
-    lenient().when(attempts.createOrResume(any(), any(), any(), any(), any(), any(), any()))
+    lenient()
+        .when(attempts.createOrResume(any(), any(), any(), any(), any(), any(), anyLong(), any()))
         .thenReturn(attempt);
     lenient().when(attempts.attachRide(any(), any())).thenAnswer(invocation -> {
       attempt.attachRide(invocation.getArgument(1), NOW);
@@ -145,7 +146,7 @@ class RideServiceTest {
       return attempt;
     });
     lenient().when(deposits.authorize(any())).thenAnswer(invocation -> authorizedDeposit());
-    lenient().doNothing().when(deposits).release(any(), any());
+    lenient().when(deposits.release(any(), any())).thenReturn(true);
     lenient().when(deposits.authorizationForBooking(any())).thenReturn(Optional.empty());
     lenient().when(settlements.settle(any(), any(), any(), anyLong()))
         .thenAnswer(invocation -> settlement(

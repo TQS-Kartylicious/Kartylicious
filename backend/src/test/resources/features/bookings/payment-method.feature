@@ -19,7 +19,7 @@ Feature: Manage payment method
       Given I am a newly registered End User without a payment method
       When I open Payment Settings
       And I submit an invalid payment method setup
-      Then the payment settings show "Invalid payment method setup."
+      Then the payment settings show "Invalid card details"
 
     @BR7 @BR12
     Scenario: Replace an existing payment method

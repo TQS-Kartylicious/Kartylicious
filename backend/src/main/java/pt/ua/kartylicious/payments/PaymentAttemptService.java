@@ -29,6 +29,7 @@ public class PaymentAttemptService {
       PaymentAttemptType type,
       String hubId,
       String kartId,
+      long depositAmountMinor,
       UUID proposedId) {
     return transactions.write(
         () -> {
@@ -44,7 +45,7 @@ public class PaymentAttemptService {
             return store.saveAttempt(
                 new PaymentAttemptEntity(
                     proposedId, userId, idempotencyKey, payloadHash, type, hubId, kartId,
-                    clock.instant()));
+                    depositAmountMinor, clock.instant()));
           } catch (RuntimeException exception) {
             // The unique constraint won a concurrent race: resume the winner.
             var winner = store.findAttemptByKey(userId, idempotencyKey);
@@ -56,6 +57,25 @@ public class PaymentAttemptService {
             throw exception;
           }
         });
+  }
+
+  public PaymentAttemptEntity createOrResume(
+      UUID userId,
+      String idempotencyKey,
+      String payloadHash,
+      PaymentAttemptType type,
+      String hubId,
+      String kartId,
+      UUID proposedId) {
+    return createOrResume(
+        userId,
+        idempotencyKey,
+        payloadHash,
+        type,
+        hubId,
+        kartId,
+        DepositAmount.DEFAULT_MINOR,
+        proposedId);
   }
 
   public Optional<PaymentAttemptEntity> find(UUID attemptId) {

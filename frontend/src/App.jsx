@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext.jsx'
 import AdminUsersPage from './components/AdminUsersPage.jsx'
 import DashboardPage from './components/DashboardPage.jsx'
 import LoginPage from './components/LoginPage.jsx'
+import PaymentSettingsPage from './components/PaymentSettingsPage.jsx'
 import ProtectedRoute, { AdminRoute } from './components/ProtectedRoute.jsx'
 import RegistrationPage from './components/RegistrationPage.jsx'
 import { navigate, replacePath } from './navigation.js'
@@ -19,7 +20,7 @@ function App() {
 function AppRoutes() {
   const [pathname, setPathname] = useState(window.location.pathname)
   const [registeredUsername, setRegisteredUsername] = useState('')
-  const { token } = useAuth()
+  const { isSessionLoading, token, user } = useAuth()
 
   useEffect(() => {
     const handlePopState = () => setPathname(window.location.pathname)

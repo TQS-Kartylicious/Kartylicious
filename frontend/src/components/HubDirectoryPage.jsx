@@ -1,13 +1,9 @@
-<<<<<<< HEAD
 import { useEffect, useRef, useState } from 'react'
-import { getHub, getHubs } from '../api/hubsApi.js'
-=======
-import { useEffect, useState } from 'react'
->>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
 import { cancelBooking, createBooking, getActiveBookings } from '../api/bookingsApi.js'
 import { getHub, getHubs } from '../api/hubsApi.js'
 import { endRide, getActiveRide, startRide } from '../api/ridesApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
+import DepositAmountField from './DepositAmountField.jsx'
 import FareBreakdown, { formatCharge } from './FareBreakdown.jsx'
 import FaultReportForm from './FaultReportForm.jsx'
 import TripHistory from './TripHistory.jsx'
@@ -35,6 +31,9 @@ function HubDirectoryPage() {
   const [bookingError, setBookingError] = useState('')
   const [startsAt, setStartsAt] = useState('')
   const [duration, setDuration] = useState('60')
+  const [depositAmount, setDepositAmount] = useState('20.00')
+  const [depositQuoteReady, setDepositQuoteReady] = useState(false)
+  const [rentalIntent, setRentalIntent] = useState('booking')
   const [isBooking, setIsBooking] = useState(false)
   const [activeBookings, setActiveBookings] = useState([])
   const [cancellingBookingId, setCancellingBookingId] = useState(null)
@@ -92,13 +91,22 @@ function HubDirectoryPage() {
     setHubs(await getHubs(token))
   }
 
-  async function startSelectedRide(hubId, kartId, bookingId) {
+  async function startSelectedRide(hubId, kartId, bookingId, amount = depositAmount) {
     if (ride || isLoadingRide || isStartingRide) return
+    if (!bookingId && (!Number.isFinite(Number(amount)) || Number(amount) < 5)) {
+      setRideError('The minimum deposit is €5.00.')
+      return
+    }
     setIsStartingRide(true)
     setRideError('')
-    const key = idempotencyKeyFor(startKey, `${hubId}|${kartId}|${bookingId || ''}`)
+    const key = idempotencyKeyFor(
+      startKey,
+      `${hubId}|${kartId}|${bookingId || ''}|${bookingId ? '' : amount}`,
+    )
     try {
-      const result = await startRide({ hubId, kartId, bookingId }, token, key)
+      const request = { hubId, kartId, bookingId }
+      if (!bookingId) request.depositAmount = Number(amount)
+      const result = await startRide(request, token, key)
       startKey.current = null
       setRide(result)
       if (bookingId) {
@@ -164,34 +172,23 @@ function HubDirectoryPage() {
 
   async function bookSelectedKart() {
     const kart = hub?.karts.find((item) => item.id === selectedKartId)
-    if (!kart || !startsAt) return
+    if (!kart || !startsAt || !depositQuoteReady) return
     setIsBooking(true)
     setBookingMessage('')
     setBookingError('')
     const start = new Date(startsAt)
     const end = new Date(start.getTime() + Number(duration) * 60 * 1000)
-    const signature = `${selectedHubId}|${selectedKartId}|${startsAt}|${duration}`
+    const signature = `${selectedHubId}|${selectedKartId}|${startsAt}|${duration}|${depositAmount}`
     const key = idempotencyKeyFor(bookingKey, signature)
     try {
-<<<<<<< HEAD
       const result = await createBooking({
         hubId: selectedHubId,
         kartId: selectedKartId,
         startsAt: start.toISOString(),
         endsAt: end.toISOString(),
+        depositAmount: Number(depositAmount),
       }, token, key)
       bookingKey.current = null
-=======
-      const result = await createBooking(
-        {
-          hubId: selectedHubId,
-          kartId: selectedKartId,
-          startsAt: start.toISOString(),
-          endsAt: end.toISOString(),
-        },
-        token,
-      )
->>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
       setBookingMessage(result.message)
       setSelectedKartId('')
       await refreshRentalData()
@@ -284,6 +281,7 @@ function HubDirectoryPage() {
   }, [selectedHubId, token, hubRefresh])
 
   const selectedKart = hub?.karts.find((kart) => kart.id === selectedKartId)
+  const hasValidDeposit = Number.isFinite(Number(depositAmount)) && Number(depositAmount) >= 5
 
   return (
     <section className="directory" aria-labelledby="hub-directory-title">
@@ -347,44 +345,6 @@ function HubDirectoryPage() {
               </button>
             </div>
           </div>
-<<<<<<< HEAD
-          <RideTimer startedAt={ride.startedAt} />
-          <label className="active-ride__destination">
-            Destination hub
-            <select value={endHubId} onChange={(event) => setEndHubId(event.target.value)}>
-              <option value="">Choose a municipal hub</option>
-              {hubs.map((item) => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
-          </label>
-          <button
-            className="booking-confirm"
-            disabled={isEndingRide || !endHubId}
-            onClick={endActiveRide}
-            type="button"
-          >
-            {isEndingRide ? 'Ending ride…' : 'End Ride'}
-          </button>
-        </section>
-      )}
-
-      {completedRide && (
-        <section className="active-ride" role="status" aria-label="Ride completed">
-          <h3>{completedRide.message}</h3>
-          {completedRide.settled === false && (
-            <p className="hub-message hub-message--error" role="alert">
-              The kart was returned, but the fare is not fully settled yet
-              {completedRide.paymentStatus ? ` (${completedRide.paymentStatus.toLowerCase()})` : ''}.
-              You can ride again; the payment will be retried.
-            </p>
-          )}
-          <div className="ride-receipt">
-            {completedRide.fare && <FareBreakdown fare={completedRide.fare} />}
-            <p className="ride-receipt__total">
-              Final charge: {formatCharge(completedRide.finalCharge)}
-            </p>
-=======
           <div className="ride-card__actions">
             <label className="field">
               Destination hub
@@ -405,7 +365,6 @@ function HubDirectoryPage() {
             >
               {isEndingRide ? 'Ending ride…' : 'End Ride'}
             </button>
->>>>>>> 1c8ffd66682a9f4107259210a2fd85f082aa5a6d
           </div>
         </section>
       )}
@@ -571,7 +530,10 @@ function HubDirectoryPage() {
                             aria-pressed={isSelected}
                             className="btn btn--primary btn--sm"
                             disabled={!kart.selectable}
-                            onClick={() => setSelectedKartId(kart.id)}
+                            onClick={() => {
+                              setSelectedKartId(kart.id)
+                              setRentalIntent('booking')
+                            }}
                             type="button"
                           >
                             {isSelected ? 'Selected' : 'Select kart'}
@@ -580,7 +542,10 @@ function HubDirectoryPage() {
                             <button
                               className="btn btn--accent btn--sm"
                               disabled={Boolean(ride) || isLoadingRide || isStartingRide}
-                              onClick={() => startSelectedRide(selectedHubId, kart.id)}
+                              onClick={() => {
+                                setSelectedKartId(kart.id)
+                                setRentalIntent('ride')
+                              }}
                               type="button"
                             >
                               {isStartingRide ? 'Starting…' : 'Start Ride'}
@@ -613,7 +578,7 @@ function HubDirectoryPage() {
                   })}
                 </div>
 
-                {selectedKart && (
+                {selectedKart && rentalIntent === 'booking' && (
                   <div className="booking-panel">
                     <div className="booking-panel__head">
                       <p className="eyebrow">READY WHEN YOU ARE</p>
@@ -641,10 +606,17 @@ function HubDirectoryPage() {
                         />
                       </label>
                     </div>
+                    <DepositAmountField
+                      amount={depositAmount}
+                      id="booking-deposit-amount"
+                      onChange={setDepositAmount}
+                      onQuoteReady={setDepositQuoteReady}
+                      token={token}
+                    />
                     <div className="booking-panel__actions">
                       <button
                         className="btn btn--primary"
-                        disabled={isBooking || !startsAt}
+                        disabled={isBooking || !startsAt || !hasValidDeposit || !depositQuoteReady}
                         onClick={bookSelectedKart}
                         type="button"
                       >
@@ -657,6 +629,52 @@ function HubDirectoryPage() {
                         type="button"
                       >
                         Clear selection
+                      </button>
+                      <button
+                        className="btn btn--ghost"
+                        disabled={isBooking}
+                        onClick={() => setRentalIntent('ride')}
+                        type="button"
+                      >
+                        Start now instead
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {selectedKart && rentalIntent === 'ride' && (
+                  <div className="booking-panel booking-panel--ride">
+                    <div className="booking-panel__head">
+                      <p className="eyebrow">READY TO RIDE</p>
+                      <h4>Start {selectedKart.name} now</h4>
+                      <p className="muted">
+                        Choose the amount to authorize as your ride deposit.
+                      </p>
+                    </div>
+                    <DepositAmountField
+                      amount={depositAmount}
+                      id="instant-deposit-amount"
+                      onChange={setDepositAmount}
+                      onQuoteReady={setDepositQuoteReady}
+                      token={token}
+                    />
+                    <div className="booking-panel__actions">
+                      <button
+                        className="btn btn--accent"
+                        disabled={isStartingRide || !hasValidDeposit || !depositQuoteReady}
+                        onClick={() =>
+                          startSelectedRide(selectedHubId, selectedKart.id, null, depositAmount)
+                        }
+                        type="button"
+                      >
+                        {isStartingRide ? 'Authorizing deposit…' : 'Authorize deposit & start'}
+                      </button>
+                      <button
+                        className="btn btn--ghost"
+                        disabled={isStartingRide}
+                        onClick={() => setSelectedKartId('')}
+                        type="button"
+                      >
+                        Cancel
                       </button>
                     </div>
                   </div>
