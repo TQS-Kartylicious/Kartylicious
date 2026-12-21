@@ -246,6 +246,7 @@ class PaymentMethodServiceTest {
     assertThat(updated.id()).isEqualTo(existing.id());
     assertThat(updated.accountId()).isEqualTo(ACCOUNT_ID);
     assertThat(updated.token()).isEqualTo("tok_new");
+    verify(paymentPort).removeToken(existing.token());
     assertThat(updated.brand()).isEqualTo("Mastercard");
     assertThat(updated.lastFourDigits()).isEqualTo("4444");
     assertThat(updated.expiryMonth()).isEqualTo(11);
