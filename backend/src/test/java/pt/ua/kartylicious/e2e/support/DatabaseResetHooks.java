@@ -13,9 +13,13 @@ public class DatabaseResetHooks {
   public void resetFleetState() throws Exception {
     try (var conn = E2eDatabaseSupport.openConnection();
         Statement stmt = conn.createStatement()) {
-      stmt.executeUpdate("DELETE FROM payment_settlements");
-      stmt.executeUpdate("DELETE FROM payment_authorizations");
-      stmt.executeUpdate("DELETE FROM payment_methods");
+      stmt.executeUpdate("DELETE FROM stripe_webhook_events");
+      stmt.executeUpdate("DELETE FROM ride_settlements");
+      stmt.executeUpdate("DELETE FROM payment_operations");
+      stmt.executeUpdate("DELETE FROM payment_authorization_generations");
+      stmt.executeUpdate("DELETE FROM payment_attempts");
+      stmt.executeUpdate("DELETE FROM payment_instruments");
+      stmt.executeUpdate("DELETE FROM payment_customers");
       stmt.executeUpdate("DELETE FROM rides");
       stmt.executeUpdate("DELETE FROM bookings");
       stmt.executeUpdate("DELETE FROM maintenance_tickets");

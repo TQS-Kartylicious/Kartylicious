@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getHub, getHubs } from '../api/hubsApi.js'
 import { cancelBooking, createBooking, getActiveBookings } from '../api/bookingsApi.js'
 import { endRide, getActiveRide, startRide } from '../api/ridesApi.js'
@@ -41,6 +41,15 @@ function HubDirectoryPage() {
   const [completedRide, setCompletedRide] = useState(null)
   const [lastCompletedRideId, setLastCompletedRideId] = useState(null)
   const [isRefreshingEstimate, setIsRefreshingEstimate] = useState(false)
+  const bookingKey = useRef(null)
+  const startKey = useRef(null)
+
+  function idempotencyKeyFor(ref, signature) {
+    if (!ref.current || ref.current.signature !== signature) {
+      ref.current = { signature, key: crypto.randomUUID() }
+    }
+    return ref.current.key
+  }
 
   function hubName(id) {
     return hubs.find((item) => item.id === id)?.name || id || 'Hub unavailable'
@@ -67,8 +76,10 @@ function HubDirectoryPage() {
     if (ride || isLoadingRide || isStartingRide) return
     setIsStartingRide(true)
     setRideError('')
+    const key = idempotencyKeyFor(startKey, `${hubId}|${kartId}|${bookingId || ''}`)
     try {
-      const result = await startRide({ hubId, kartId, bookingId }, token)
+      const result = await startRide({ hubId, kartId, bookingId }, token, key)
+      startKey.current = null
       setRide(result)
       if (bookingId) {
         setActiveBookings((bookings) => bookings.filter((booking) => booking.id !== bookingId))
@@ -77,7 +88,11 @@ function HubDirectoryPage() {
       setEndHubId(hubId)
       await refreshRentalData()
     } catch (startError) {
-      setRideError(startError.message)
+      setRideError(
+        startError.requiresAction
+          ? 'Your bank needs to authenticate this payment. Open Payment Settings, confirm your card, and try again.'
+          : startError.message,
+      )
     } finally {
       setIsStartingRide(false)
     }
@@ -146,18 +161,27 @@ function HubDirectoryPage() {
     setBookingError('')
     const start = new Date(startsAt)
     const end = new Date(start.getTime() + Number(duration) * 60 * 1000)
+    const signature = `${selectedHubId}|${selectedKartId}|${startsAt}|${duration}`
+    const key = idempotencyKeyFor(bookingKey, signature)
     try {
       const result = await createBooking({
         hubId: selectedHubId,
         kartId: selectedKartId,
         startsAt: start.toISOString(),
         endsAt: end.toISOString(),
-      }, token)
+      }, token, key)
+      bookingKey.current = null
       setBookingMessage(result.message)
       setSelectedKartId('')
       await refreshRentalData()
     } catch (bookingLoadError) {
-      setBookingError(bookingLoadError.message)
+      setBookingError(
+        bookingLoadError.requiresAction
+          ? 'Your bank needs to authenticate this payment. Open Payment Settings, confirm your card, and try again.'
+          : bookingLoadError.pending
+            ? 'The payment authorization is still pending confirmation. Retry in a moment.'
+            : bookingLoadError.message,
+      )
     } finally {
       setIsBooking(false)
     }
@@ -299,6 +323,13 @@ function HubDirectoryPage() {
       {completedRide && (
         <section className="active-ride" role="status" aria-label="Ride completed">
           <h3>{completedRide.message}</h3>
+          {completedRide.settled === false && (
+            <p className="hub-message hub-message--error" role="alert">
+              The kart was returned, but the fare is not fully settled yet
+              {completedRide.paymentStatus ? ` (${completedRide.paymentStatus.toLowerCase()})` : ''}.
+              You can ride again; the payment will be retried.
+            </p>
+          )}
           <div className="ride-receipt">
             {completedRide.fare && <FareBreakdown fare={completedRide.fare} />}
             <p className="ride-receipt__total">

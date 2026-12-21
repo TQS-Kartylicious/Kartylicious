@@ -51,7 +51,7 @@ class BookingControllerTest {
     var bookingId = UUID.fromString("10000000-0000-0000-0000-000000000036");
     var startsAt = Instant.parse("2099-01-01T10:00:00Z");
     var endsAt = Instant.parse("2099-01-01T10:20:00Z");
-    when(bookingService.book(any(BookingRequest.class), eq(USER_ID)))
+    when(bookingService.book(any(BookingRequest.class), eq(USER_ID), any()))
         .thenReturn(
             new BookingResponse(
                 bookingId,
@@ -79,13 +79,14 @@ class BookingControllerTest {
     verify(bookingService)
         .book(
             new BookingRequest("hub-1", "kart-1", startsAt, endsAt),
-            USER_ID);
+            USER_ID,
+            null);
   }
 
   @Requirement({"KARTY-36", "KARTY-44"})
   @Test
   void returnsMaximumDurationMessageWhenBookingIsTooLong() throws Exception {
-    when(bookingService.book(any(BookingRequest.class), eq(USER_ID)))
+    when(bookingService.book(any(BookingRequest.class), eq(USER_ID), any()))
         .thenThrow(
             new BookingValidationException("Maximum permitted rental duration: 60 minutes"));
 
@@ -102,7 +103,7 @@ class BookingControllerTest {
   @Requirement("KARTY-36")
   @Test
   void returnsUnavailableMessageWhenKartWasBookedFirst() throws Exception {
-    when(bookingService.book(any(BookingRequest.class), eq(USER_ID)))
+    when(bookingService.book(any(BookingRequest.class), eq(USER_ID), any()))
         .thenThrow(new KartUnavailableException());
 
     mockMvc

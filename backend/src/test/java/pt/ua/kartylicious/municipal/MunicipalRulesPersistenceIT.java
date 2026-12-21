@@ -38,7 +38,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.KartyliciousApplication;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.FleetManagementService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
@@ -81,8 +80,12 @@ class MunicipalRulesPersistenceIT {
 
   @BeforeEach
   void resetMunicipalState() {
-    jdbc.update("delete from payment_settlements");
-    jdbc.update("delete from payment_authorizations");
+    jdbc.update("delete from ride_settlements");
+    jdbc.update("delete from payment_operations");
+    jdbc.update("delete from payment_authorization_generations");
+    jdbc.update("delete from payment_attempts");
+    jdbc.update("delete from payment_instruments");
+    jdbc.update("delete from payment_customers");
     jdbc.update("delete from rides");
     jdbc.update("delete from bookings");
     jdbc.update("delete from maintenance_tickets");
@@ -288,6 +291,7 @@ class MunicipalRulesPersistenceIT {
     return mockMvc.perform(
         post("/api/bookings")
             .header("Authorization", token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(
                 """
@@ -309,8 +313,8 @@ class MunicipalRulesPersistenceIT {
   }
 
   private void configurePaymentMethod(UUID userId) {
-    payments.savePaymentMethod(
-        userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
+    var session = payments.createSetupSession(userId);
+    payments.completeSetup(userId, session.setupIntentId()).orElseThrow();
   }
 
   private String bearer(UUID userId) {

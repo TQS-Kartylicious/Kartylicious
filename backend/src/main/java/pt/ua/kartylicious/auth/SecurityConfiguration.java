@@ -62,6 +62,7 @@ public class SecurityConfiguration {
                     .requestMatchers(
                         "/api/registration",
                         "/api/auth/login",
+                        "/api/stripe/webhook",
                         "/actuator/health")
                     .permitAll()
                     .requestMatchers("/api/admin/**")

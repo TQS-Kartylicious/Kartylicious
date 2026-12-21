@@ -1,208 +1,274 @@
 package pt.ua.kartylicious.bookings.persistence;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.sql.Timestamp;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
+import pt.ua.kartylicious.bookings.PaymentMethodValidationException;
 import pt.ua.kartylicious.bookings.port.PaymentMethodSummary;
-import pt.ua.kartylicious.bookings.persistence.PaymentAuthorizationEntity.Status;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.payments.AuthorizationStatus;
+import pt.ua.kartylicious.payments.persistence.AuthorizationEntity;
+import pt.ua.kartylicious.payments.persistence.PaymentInstrumentEntity;
+import pt.ua.kartylicious.payments.persistence.PaymentStore;
 
-/** Simulates deposit holds and fare capture in the same database as bookings and rides. */
+/**
+ * Simulator for automated tests and explicitly selected simulated environments. It never accepts a
+ * PAN or CVV: the browser submits a synthetic setup token that only carries brand, last four and
+ * expiry.
+ */
 @Repository
-@Transactional
+@ConditionalOnProperty(name = "payment.provider", havingValue = "simulated")
 public class SimulatedPaymentAdapter implements PaymentPort {
-  private static final BigDecimal MAXIMUM_STORED_AMOUNT = new BigDecimal("9999999999.99");
+  private static final String SETUP_PREFIX = "simsetup_";
 
-  private final JdbcTemplate jdbc;
+  private final PaymentStore store;
   private final Clock clock;
   private final UUID declineUserId;
 
   public SimulatedPaymentAdapter(
-      JdbcTemplate jdbc, Clock clock, @Value("${payment.simulated.decline-user-id:}") String decline) {
-    this.jdbc = jdbc;
+      PaymentStore store,
+      Clock clock,
+      @Value("${payment.simulated.decline-user-id:}") String decline) {
+    this.store = store;
     this.clock = clock;
-    this.declineUserId = decline.isBlank() ? null : UUID.fromString(decline);
+    this.declineUserId = decline == null || decline.isBlank() ? null : UUID.fromString(decline);
   }
 
   @Override
-  public PaymentMethodSummary savePaymentMethod(UUID userId, PaymentCardDetails details) {
+  public String providerName() {
+    return "simulated";
+  }
+
+  @Override
+  public SetupSession createSetupSession(UUID userId) {
     if (userId == null) {
       throw new IllegalArgumentException("User id is required.");
     }
-
-    var summary = SimulatedCardValidator.validate(details, clock);
-    var token = UUID.randomUUID();
-    jdbc.update(
-        """
-        insert into payment_methods (
-          user_id, payment_token, brand, last_four, expiration_month, expiration_year)
-        values (?, ?, ?, ?, ?, ?)
-        on conflict (user_id) do update set
-          payment_token = excluded.payment_token,
-          brand = excluded.brand,
-          last_four = excluded.last_four,
-          expiration_month = excluded.expiration_month,
-          expiration_year = excluded.expiration_year
-        """,
-        userId,
-        token,
-        summary.brand(),
-        summary.lastFour(),
-        summary.expirationMonth(),
-        summary.expirationYear());
-    return summary;
+    // The simulator has no browser SDK, so the setup session itself is the synthetic token the
+    // client confirms. It carries only brand, last four and expiry; never a PAN or CVV. Updating an
+    // existing synthetic card alternates to the other supported synthetic brand so the update flow
+    // is observable end to end.
+    var active = store.findActiveInstrument(userId);
+    var token =
+        active.isPresent() && "4242".equals(active.get().getLastFour())
+            ? SETUP_PREFIX + "mastercard_4444_12_2099"
+            : SETUP_PREFIX + "visa_4242_12_2099";
+    return new SetupSession(providerName(), token, null, null);
   }
 
   @Override
-  @Transactional(readOnly = true)
+  public Optional<PaymentMethodSummary> completeSetup(UUID userId, String setupIntentId) {
+    var summary = parseSetupToken(setupIntentId);
+    var now = clock.instant();
+    ensureCustomer(userId, now);
+    store.lockCustomer(userId);
+    // Scope the stored simulator method id per user so every user can add the same synthetic card.
+    var storedMethodId = userId + ":" + setupIntentId;
+    var instrument =
+        store
+            .findInstrumentByProviderMethod(providerName(), storedMethodId)
+            .orElseGet(
+                () ->
+                    new PaymentInstrumentEntity(
+                        UUID.randomUUID(),
+                        userId,
+                        providerName(),
+                        storedMethodId,
+                        summary.brand(),
+                        summary.lastFour(),
+                        summary.expirationMonth(),
+                        summary.expirationYear(),
+                        now));
+    if (instrument.getStatus() != PaymentInstrumentEntity.Status.ACTIVE) {
+      instrument.reactivate(now);
+    }
+    store.saveInstrument(instrument);
+    store.supersedeInstruments(userId, instrument.getId(), now);
+    return Optional.of(
+        new PaymentMethodSummary(
+            providerName(),
+            summary.brand(),
+            summary.lastFour(),
+            summary.expirationMonth(),
+            summary.expirationYear()));
+  }
+
+  @Override
   public Optional<PaymentMethodSummary> findPaymentMethod(UUID userId) {
-    var methods =
-        jdbc.query(
-            """
-            select brand, last_four, expiration_month, expiration_year
-            from payment_methods where user_id = ?
-            """,
-            (resultSet, rowNumber) ->
+    return store
+        .findActiveInstrument(userId)
+        .filter(instrument -> providerName().equals(instrument.getProvider()))
+        .map(
+            instrument ->
                 new PaymentMethodSummary(
-                    resultSet.getString("brand"),
-                    resultSet.getString("last_four"),
-                    resultSet.getInt("expiration_month"),
-                    resultSet.getInt("expiration_year")),
-            userId);
-    return methods.stream().findFirst();
+                    providerName(),
+                    instrument.getBrand(),
+                    instrument.getLastFour(),
+                    instrument.getExpirationMonth(),
+                    instrument.getExpirationYear()));
   }
 
   @Override
-  @Transactional(readOnly = true)
   public boolean hasPaymentMethod(UUID userId) {
-    if (userId == null) {
-      return false;
-    }
-    return Boolean.TRUE.equals(
-        jdbc.queryForObject(
-            "select exists (select 1 from payment_methods where user_id = ?)",
-            Boolean.class,
-            userId));
+    return userId != null && findPaymentMethod(userId).isPresent();
   }
 
   @Override
-  public boolean authorizeSecurityDeposit(UUID userId, UUID operationId) {
-    if (userId == null || operationId == null) {
-      return false;
+  public AuthorizationResult authorizeDeposit(AuthorizationRequest request) {
+    if (declineUserId != null && declineUserId.equals(request.userId())) {
+      return AuthorizationResult.declined(null, "declined");
     }
-    if (hasAuthorizedDeposit(userId, operationId)) {
-      return true;
+    if (store.findActiveInstrument(request.userId()).isEmpty()) {
+      return AuthorizationResult.declined(null, "no_payment_method");
     }
-    if (userId.equals(declineUserId)) {
-      return false;
-    }
-
-    var tokens =
-        jdbc.queryForList(
-            "select payment_token from payment_methods where user_id = ?", UUID.class, userId);
-    if (tokens.isEmpty()) {
-      return false;
-    }
-
-    return authorizeWithCurrentToken(userId, operationId, tokens.getFirst());
-  }
-
-  private boolean authorizeWithCurrentToken(
-      UUID userId, UUID operationId, UUID paymentToken) {
-    var now = Timestamp.from(clock.instant());
-    jdbc.update(
-        """
-        insert into payment_authorizations (operation_id, user_id, status, created_at, updated_at)
-        select ?, ?, 'AUTHORIZED', ?, ?
-        where exists (
-          select 1 from payment_methods
-          where user_id = ? and payment_token = ?
-        )
-        on conflict (operation_id) do nothing
-        """,
-        operationId,
-        userId,
-        now,
-        now,
-        userId,
-        paymentToken);
-    return hasAuthorizedDeposit(userId, operationId);
+    var authorizationId = deterministicId("sim-auth", request.idempotencyKey());
+    var captureBefore = clock.instant().plusSeconds(7L * 24 * 60 * 60);
+    return AuthorizationResult.authorized(
+        "sim_pi_" + authorizationId, "requires_capture", captureBefore);
   }
 
   @Override
-  @Transactional(readOnly = true)
-  public boolean hasAuthorizedDeposit(UUID userId, UUID operationId) {
-    return Boolean.TRUE.equals(jdbc.queryForObject(
-        """
-        select exists (select 1 from payment_authorizations
-          where operation_id = ? and user_id = ? and status = 'AUTHORIZED')
-        """,
-        Boolean.class, operationId, userId));
+  public AuthorizationResult retrieveAuthorization(String providerIntentId) {
+    return store
+        .findAuthorizationByProviderIntent(providerName(), providerIntentId)
+        .map(this::toResult)
+        .orElseGet(() -> AuthorizationResult.unknown(providerIntentId));
   }
 
   @Override
-  public void releaseSecurityDeposit(UUID userId, UUID operationId) {
-    jdbc.update(
-        """
-        update payment_authorizations set status = 'RELEASED', updated_at = ?
-        where operation_id = ? and user_id = ? and status = 'AUTHORIZED'
-        """,
-        Timestamp.from(clock.instant()), operationId, userId);
-  }
-
-  @Override
-  public boolean captureFinalCharge(
-      UUID userId, UUID authorizationId, UUID rideId, BigDecimal amount) {
-    if (userId == null || authorizationId == null || rideId == null || amount == null
-        || amount.signum() < 0 || amount.compareTo(MAXIMUM_STORED_AMOUNT) > 0) {
-      return false;
+  public ReleaseResult releaseAuthorization(String providerIntentId) {
+    var authorization = store.findAuthorizationByProviderIntent(providerName(), providerIntentId);
+    if (authorization.isEmpty()) {
+      return new ReleaseResult(true, false, "already_released");
     }
-    BigDecimal cents;
+    var current = authorization.get();
+    if (current.getStatus() == AuthorizationStatus.RELEASED
+        || current.getStatus() == AuthorizationStatus.CAPTURED) {
+      return new ReleaseResult(true, false, current.getProviderStatus());
+    }
+    if (current.getStatus() == AuthorizationStatus.EXPIRED) {
+      return new ReleaseResult(true, false, "expired");
+    }
+    current.markReleased(clock.instant());
+    store.saveAuthorization(current);
+    return new ReleaseResult(true, false, "canceled");
+  }
+
+  @Override
+  public ChargeResult captureDeposit(
+      String providerIntentId, long amountMinor, String idempotencyKey) {
+    var authorization = store.findAuthorizationByProviderIntent(providerName(), providerIntentId);
+    if (authorization.isEmpty()) {
+      return ChargeResult.unknown(providerIntentId);
+    }
+    var current = authorization.get();
+    if (amountMinor < 0 || amountMinor > current.getAmountMinor()) {
+      return ChargeResult.failed(providerIntentId, "amount_mismatch", "amount_mismatch");
+    }
+    if (current.getStatus() == AuthorizationStatus.RELEASED
+        || current.getStatus() == AuthorizationStatus.EXPIRED) {
+      return ChargeResult.failed(providerIntentId, current.getProviderStatus(), "authorization_closed");
+    }
+    if (current.getStatus() != AuthorizationStatus.CAPTURED) {
+      current.markCaptured(clock.instant());
+      store.saveAuthorization(current);
+    }
+    return ChargeResult.succeeded(amountMinor, providerIntentId, "succeeded");
+  }
+
+  @Override
+  public ChargeResult chargeOffSession(OffSessionChargeRequest request) {
+    if (declineUserId != null && declineUserId.equals(request.userId())) {
+      return ChargeResult.failed(null, "declined", "declined");
+    }
+    if (store.findActiveInstrument(request.userId()).isEmpty()) {
+      return ChargeResult.failed(null, "no_payment_method", "no_payment_method");
+    }
+    var objectId = "sim_charge_" + deterministicId("sim-charge", request.idempotencyKey());
+    return ChargeResult.succeeded(request.amountMinor(), objectId, "succeeded");
+  }
+
+  @Override
+  public WebhookEvent parseWebhook(String payload, String signatureHeader) {
+    throw new UnsupportedOperationException("The simulated provider does not send webhooks.");
+  }
+
+  private void ensureCustomer(UUID userId, Instant now) {
     try {
-      cents = amount.setScale(2, RoundingMode.UNNECESSARY);
-    } catch (ArithmeticException exception) {
-      return false;
+      store.lockOrCreateCustomer(userId, providerName(), () -> "sim_cus_" + userId);
+    } catch (RuntimeException exception) {
+      // A concurrent first setup may have created the row; the unique key protects us.
+      if (store.findCustomer(userId).isEmpty()) {
+        throw exception;
+      }
     }
-
-    var statuses = jdbc.queryForList(
-        """
-        select status from payment_authorizations
-        where operation_id = ? and user_id = ? for update
-        """,
-        String.class, authorizationId, userId);
-    if (statuses.isEmpty() || Status.RELEASED.name().equals(statuses.getFirst())) {
-      return false;
-    }
-    if (Status.SETTLED.name().equals(statuses.getFirst())) {
-      return Boolean.TRUE.equals(jdbc.queryForObject(
-          """
-          select exists (select 1 from payment_settlements
-            where ride_id = ? and authorization_id = ? and amount = ?)
-          """,
-          Boolean.class, rideId, authorizationId, cents));
-    }
-
-    var now = Timestamp.from(clock.instant());
-    // The unique ride and authorization keys protect even concurrent attempts with different holds.
-    if (jdbc.update(
-        """
-        insert into payment_settlements (ride_id, authorization_id, amount, settled_at)
-        values (?, ?, ?, ?) on conflict do nothing
-        """,
-        rideId, authorizationId, cents, now) == 0) {
-      return false;
-    }
-    jdbc.update(
-        "update payment_authorizations set status = 'SETTLED', updated_at = ? where operation_id = ?",
-        now, authorizationId);
-    return true;
   }
+
+  private AuthorizationResult toResult(AuthorizationEntity authorization) {
+    return switch (authorization.getStatus()) {
+      case AUTHORIZED ->
+          AuthorizationResult.authorized(
+              authorization.getProviderIntentId(),
+              authorization.getProviderStatus(),
+              authorization.getCaptureBefore());
+      case REQUIRES_ACTION, PENDING, UNKNOWN ->
+          AuthorizationResult.requiresAction(
+              authorization.getProviderIntentId(), authorization.getProviderStatus(), null);
+      case RELEASED, EXPIRED ->
+          AuthorizationResult.declined(
+              authorization.getProviderIntentId(), authorization.getProviderStatus());
+      case CAPTURED ->
+          AuthorizationResult.captured(
+              authorization.getProviderIntentId(), authorization.getAmountMinor());
+      case FAILED ->
+          AuthorizationResult.declined(
+              authorization.getProviderIntentId(), authorization.getProviderStatus());
+    };
+  }
+
+  private PaymentMethodSummary parseSetupToken(String setupIntentId) {
+    if (setupIntentId == null || !setupIntentId.startsWith(SETUP_PREFIX)) {
+      throw new PaymentMethodValidationException();
+    }
+    var parts = setupIntentId.substring(SETUP_PREFIX.length()).split("_");
+    if (parts.length != 4) {
+      throw new PaymentMethodValidationException();
+    }
+    var brand = switch (parts[0].toLowerCase(Locale.ROOT)) {
+      case "visa" -> "Visa";
+      case "mastercard" -> "Mastercard";
+      default -> throw new PaymentMethodValidationException();
+    };
+    if (!parts[1].matches("[0-9]{4}")) {
+      throw new PaymentMethodValidationException();
+    }
+    int month;
+    int year;
+    try {
+      month = Integer.parseInt(parts[2]);
+      year = Integer.parseInt(parts[3]);
+    } catch (NumberFormatException exception) {
+      throw new PaymentMethodValidationException();
+    }
+    if (month < 1
+        || month > 12
+        || year < 1000
+        || year > 9999
+        || YearMonth.of(year, month).isBefore(YearMonth.now(clock))) {
+      throw new PaymentMethodValidationException();
+    }
+    return new PaymentMethodSummary(brand, parts[1], month, year);
+  }
+
+  private UUID deterministicId(String scope, String key) {
+    return UUID.nameUUIDFromBytes((scope + ":" + key).getBytes(StandardCharsets.UTF_8));
+  }
+
 }

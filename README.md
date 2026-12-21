@@ -81,27 +81,43 @@ their simulated deposit holds in a single transaction per kart. Configure the
 interval with `RESERVATION_EXPIRY_INTERVAL` (for example, `10s`). The automated
 test and browser fixture configurations disable scheduling for deterministic setup.
 
-## Simulated payments
+## Payments
 
-The gateway uses PostgreSQL to store simulated holds (`AUTHORIZED`, `RELEASED`
-or `SETTLED`) and at most one fare capture per ride and hold. There are no card
-details or money transfers. A reserved ride uses the booking ID as its hold
-reference. An immediate ride uses its ride ID. Cancellation, expiry and
-settlement participate in the same transactions as the booking or ride.
+Select the provider explicitly with `PAYMENT_PROVIDER=simulated|stripe`. The
+backend fails at startup when the value is missing or unknown. `simulated` is
+the default for local Compose, CI and E2E; `stripe` requires test-mode keys
+(`STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`). Live
+Stripe keys are rejected.
+
+Card numbers and CVVs never reach the backend. The browser uses Stripe.js to
+confirm a SetupIntent, then sends only the SetupIntent identifier. The
+simulator accepts a synthetic token of the form
+`simsetup_<brand>_<last4>_<MM>_<YYYY>` and stores only brand, last four and
+expiry. Every authorization is a manual-capture PaymentIntent for 20.00 EUR
+with extended authorization when available; the actual `capture_before` is
+persisted.
+
+At ride end the fare is settled from the deposit:
+`12.00` captures `12.00` and releases `8.00`; `20.00` captures `20.00`; `27.00`
+captures the `20.00` deposit and charges the `7.00` overage as a separate
+off-session payment. An expired authorization is reconciled and then charged
+in full off-session. A payment failure never prevents the physical return of
+the kart; the ride is completed and the settlement remains pending.
+
+Cancellation, expiry, renewal and settlement use durable `payment_attempts`,
+`payment_operations` and `payment_authorization_generations` rows. Provider
+calls run outside database transactions and are resumed by the recovery
+scheduler (`PAYMENT_RECOVERY_ENABLED`, default `true`).
 
 To demo a decline, set `SIMULATED_PAYMENT_DECLINE_USER_ID` to a synthetic
 End User's UUID in your local Compose environment and recreate the backend
-with `docker compose up -d --force-recreate backend`. This declines new holds
-for that user while existing holds remain usable. Remove the setting and
+with `docker compose up -d --force-recreate backend`. Remove the setting and
 recreate the backend to resume normal simulation.
 
-To demo persistence, reserve a kart, start the ride during the reservation
-window, then run `docker compose restart backend`. Log back in if needed,
-report the simulated arrival using the command above, and end the ride.
 For an isolated demo database, inspect the recorded payment with:
 
 ```sh
-docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select a.operation_id, a.status, s.ride_id, s.amount from payment_authorizations a left join payment_settlements s on s.authorization_id = a.operation_id"'
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select a.booking_id, a.ride_id, a.generation, a.status, a.capture_before, s.fare_minor, s.paid_minor, s.status from payment_authorization_generations a left join ride_settlements s on s.authorization_id = a.id order by a.created_at"'
 ```
 
 The gateway does not backfill holds from before persistent payments.

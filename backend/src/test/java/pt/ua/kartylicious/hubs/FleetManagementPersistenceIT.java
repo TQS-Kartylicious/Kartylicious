@@ -24,7 +24,6 @@ import pt.ua.kartylicious.bookings.BookingRequest;
 import pt.ua.kartylicious.bookings.BookingService;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.hubs.port.HubRepository;
@@ -135,7 +134,7 @@ class FleetManagementPersistenceIT {
     var kart = availableKart(origin);
     var rider = rider();
     configurePaymentMethod(rider);
-    var ride = rides.start(new RideRequest(origin.id(), kart.id()), rider);
+    var ride = rides.start(new RideRequest(origin.id(), kart.id()), rider, key());
     ingest(kart.id(), destination.id(), 21, false);
 
     var outcomes = concurrently(() -> reduce(destination),
@@ -157,7 +156,7 @@ class FleetManagementPersistenceIT {
     configurePaymentMethod(user);
     var starts = Instant.now().plusSeconds(60);
     var reservation = bookings.book(new BookingRequest(hub.id(), kart.id(), starts,
-        starts.plusSeconds(60)), user);
+        starts.plusSeconds(60)), user, key());
 
     fleet.setKartActive(kart.id(), false);
     ingest(kart.id(), hub.id(), 90, false);
@@ -165,15 +164,16 @@ class FleetManagementPersistenceIT {
     assertThat(currentKart(hub).status()).isEqualTo(KartStatus.INACTIVE);
     assertThat(currentKart(hub).active()).isFalse();
     assertThatThrownBy(() -> bookings.book(new BookingRequest(
-        hub.id(), kart.id(), starts.plusSeconds(60), starts.plusSeconds(120)), user))
+        hub.id(), kart.id(), starts.plusSeconds(60), starts.plusSeconds(120)), user, key()))
         .hasMessage("The kart is no longer available.");
-    assertThatThrownBy(() -> rides.start(new RideRequest(hub.id(), kart.id()), user))
+    assertThatThrownBy(() -> rides.start(new RideRequest(hub.id(), kart.id()), user, key()))
         .hasMessage("The kart is no longer available.");
     fleet.setKartActive(kart.id(), true);
     assertThat(currentKart(hub).status()).isEqualTo(KartStatus.RESERVED);
     assertThat(bookingRepository.findById(reservation.id()).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
-    assertThat(jdbc.queryForObject("select status from payment_authorizations where operation_id = ?",
+    assertThat(jdbc.queryForObject(
+        "select status from payment_authorization_generations where booking_id = ?",
         String.class, reservation.id())).isEqualTo("AUTHORIZED");
   }
 
@@ -185,7 +185,7 @@ class FleetManagementPersistenceIT {
     var rider = rider();
     configurePaymentMethod(rider);
     assertThat(concurrently(() -> fleet.setKartActive(kart.id(), false),
-        () -> rides.start(new RideRequest(hub.id(), kart.id()), rider)))
+        () -> rides.start(new RideRequest(hub.id(), kart.id()), rider, key())))
         .isIn(List.of(OK, "The kart is no longer available."),
             List.of("A mini-kart in use cannot be deactivated.", OK));
     assertThat(currentKart(hub).active()).isEqualTo(rides.activeRide(rider).isPresent());
@@ -235,7 +235,7 @@ class FleetManagementPersistenceIT {
 
     var starts = Instant.now().plusSeconds(60);
     assertThatThrownBy(() -> bookings.book(new BookingRequest(
-        hub.id(), kart.id(), starts, starts.plusSeconds(60)), rider()))
+        hub.id(), kart.id(), starts, starts.plusSeconds(60)), rider(), key()))
         .hasMessage("The kart is no longer available.");
     assertThat(hubs.completeMaintenance(kart.id())).isFalse();
     assertThat(jdbc.queryForObject(
@@ -323,8 +323,12 @@ class FleetManagementPersistenceIT {
   }
 
   private void configurePaymentMethod(UUID userId) {
-    payments.savePaymentMethod(
-        userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
+    var session = payments.createSetupSession(userId);
+    payments.completeSetup(userId, session.setupIntentId()).orElseThrow();
+  }
+
+  private String key() {
+    return UUID.randomUUID().toString();
   }
 
   private void ingest(String kartId, String hubId, int battery, boolean fault) {

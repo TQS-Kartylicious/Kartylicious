@@ -2,6 +2,8 @@ package pt.ua.kartylicious.rides;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -49,6 +51,10 @@ import pt.ua.kartylicious.bookings.Booking;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentPort.AuthorizationResult;
+import pt.ua.kartylicious.bookings.port.PaymentPort.ChargeResult;
+import pt.ua.kartylicious.bookings.port.PaymentPort.OffSessionChargeRequest;
+import pt.ua.kartylicious.bookings.port.PaymentPort.ReleaseResult;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
@@ -99,13 +105,20 @@ class RidePersistenceIT {
         .andExpect(jsonPath("$.message").value("Add a payment method first."));
 
     assertThat(count("rides")).isZero();
-    assertThat(count("payment_authorizations")).isZero();
+    assertThat(count("payment_authorization_generations")).isZero();
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).authorizeDeposit(any());
   }
 
   @BeforeEach
   void resetRideState() {
+    jdbcTemplate.update("delete from stripe_webhook_events");
+    jdbcTemplate.update("delete from ride_settlements");
+    jdbcTemplate.update("delete from payment_operations");
+    jdbcTemplate.update("delete from payment_authorization_generations");
+    jdbcTemplate.update("delete from payment_attempts");
+    jdbcTemplate.update("delete from payment_instruments");
+    jdbcTemplate.update("delete from payment_customers");
     jdbcTemplate.update("delete from maintenance_tickets");
     jdbcTemplate.update("delete from fault_reports");
     jdbcTemplate.update("delete from rides");
@@ -139,9 +152,24 @@ class RidePersistenceIT {
             "karty-33-end-user@example.com",
             "not-used",
             UserRole.END_USER));
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
-    when(paymentPort.hasAuthorizedDeposit(any(), any())).thenReturn(true);
-    when(paymentPort.captureFinalCharge(any(), any(), any(), any())).thenReturn(true);
+    when(paymentPort.providerName()).thenReturn("simulated");
+    when(paymentPort.hasPaymentMethod(any())).thenReturn(false);
+    when(paymentPort.authorizeDeposit(any())).thenReturn(authorizedDeposit());
+    when(paymentPort.retrieveAuthorization(any())).thenReturn(authorizedDeposit());
+    when(paymentPort.releaseAuthorization(any())).thenReturn(new ReleaseResult(true, false, "canceled"));
+    when(paymentPort.captureDeposit(any(), anyLong(), any()))
+        .thenAnswer(invocation -> ChargeResult.succeeded(
+            invocation.getArgument(1, Long.class), "sim_pi_test", "succeeded"));
+    when(paymentPort.chargeOffSession(any()))
+        .thenAnswer(invocation -> {
+          var request = invocation.getArgument(0, OffSessionChargeRequest.class);
+          return ChargeResult.succeeded(request.amountMinor(), "sim_charge_test", "succeeded");
+        });
+  }
+
+  private AuthorizationResult authorizedDeposit() {
+    return AuthorizationResult.authorized(
+        "sim_pi_test", "requires_capture", Instant.now().plusSeconds(7L * 24 * 60 * 60));
   }
 
   @Test
@@ -182,7 +210,7 @@ class RidePersistenceIT {
     assertThat(jdbcTemplate.queryForObject("select status from karts where id = 'K-101'",
         String.class)).isEqualTo(expected);
     assertThat(count("rides")).isZero();
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).authorizeDeposit(any());
   }
 
   @Test
@@ -218,10 +246,8 @@ class RidePersistenceIT {
 
     assertThat(count("bookings where status = 'COMPLETED'")).isEqualTo(2);
     assertThat(count("rides where status = 'COMPLETED'")).isEqualTo(2);
-    verify(paymentPort, times(2)).authorizeSecurityDeposit(any(), any());
-    verify(paymentPort).captureFinalCharge(
-        org.mockito.ArgumentMatchers.eq(nextRider), org.mockito.ArgumentMatchers.eq(second),
-        org.mockito.ArgumentMatchers.eq(secondRide), any());
+    verify(paymentPort, times(2)).authorizeDeposit(any());
+    verify(paymentPort).captureDeposit(any(), anyLong(), any());
   }
 
   private UUID reserve(UUID userId, Instant startsAt, Instant endsAt) throws Exception {
@@ -245,6 +271,7 @@ class RidePersistenceIT {
     return mockMvc.perform(
         post("/api/rides")
             .header("Authorization", "Bearer " + token(userId, "END_USER"))
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType("application/json")
             .content("""
                 {"hubId":"central-square","kartId":"K-101","bookingId":"%s"}
@@ -292,6 +319,7 @@ class RidePersistenceIT {
     mockMvc.perform(
             post("/api/bookings")
                 .header("Authorization", "Bearer " + token(otherRider, "END_USER"))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType("application/json")
                 .content("""
                     {"hubId":"central-square","kartId":"K-101",
@@ -467,8 +495,7 @@ class RidePersistenceIT {
                 "karts where id = 'K-102' and status = 'AVAILABLE' and locked = true "
                     + "and hub_id = 'central-square'"))
         .isEqualTo(1);
-    verify(paymentPort)
-        .captureFinalCharge(any(UUID.class), any(UUID.class), any(UUID.class), any());
+    verify(paymentPort).captureDeposit(eq("sim_pi_test"), anyLong(), any());
   }
 
   @Requirement("KARTY-43")
@@ -659,13 +686,12 @@ class RidePersistenceIT {
     endRide(rideId, USER_ID, HUB_ID).andExpect(status().isOk());
     endRide(rideId, USER_ID, HUB_ID).andExpect(status().isConflict());
 
-    verify(paymentPort, times(1))
-        .captureFinalCharge(any(UUID.class), any(UUID.class), any(UUID.class), any());
+    verify(paymentPort, times(1)).captureDeposit(eq("sim_pi_test"), anyLong(), any());
   }
 
-  @Requirement("KARTY-38")
+  @Requirement({"KARTY-38", "KARTY-42"})
   @Test
-  void calculatesOvertimeAndRollsBackStateWhenPaymentFails() throws Exception {
+  void paymentFailureDoesNotBlockReturnAndLeavesTheSettlementPending() throws Exception {
     allowPaymentMethod(USER_ID);
     startRide("K-101", USER_ID).andExpect(status().isOk());
     var rideId = activeRideId(USER_ID);
@@ -673,26 +699,23 @@ class RidePersistenceIT {
     jdbcTemplate.update(
         "update rides set started_at = current_timestamp - interval '61 minutes' where id = ?",
         rideId);
+    when(paymentPort.captureDeposit(any(), anyLong(), any()))
+        .thenReturn(ChargeResult.failed(null, "declined", "card_declined"));
 
     endRide(rideId, USER_ID, HUB_ID)
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.finalCharge").value(35.50));
+        .andExpect(jsonPath("$.status").value("COMPLETED"))
+        .andExpect(jsonPath("$.kartStatus").value("AVAILABLE"))
+        .andExpect(jsonPath("$.finalCharge").value(35.50))
+        .andExpect(jsonPath("$.settled").value(false))
+        .andExpect(jsonPath("$.paymentStatus").value("PENDING"));
 
-    jdbcTemplate.update("delete from rides");
-    jdbcTemplate.update(
-        "update karts set status = 'AVAILABLE', locked = true where id = 'K-101'");
-    startRide("K-101", USER_ID).andExpect(status().isOk());
-    var failedRideId = activeRideId(USER_ID);
-    reportTelemetry("K-101", HUB_ID, 84, false);
-    when(paymentPort.captureFinalCharge(any(), any(), any(), any())).thenReturn(false);
-
-    endRide(failedRideId, USER_ID, HUB_ID)
-        .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Final payment failed."));
-
-    assertThat(count("rides where id = '" + failedRideId + "' and status = 'ACTIVE'"))
+    assertThat(count("rides where id = '" + rideId + "' and status = 'COMPLETED'"))
         .isEqualTo(1);
-    assertThat(count("karts where id = 'K-101' and status = 'IN_USE' and locked = false"))
+    assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
+    assertThat(
+            count(
+                "ride_settlements where ride_id = '" + rideId + "' and status = 'PENDING'"))
         .isEqualTo(1);
   }
 
@@ -717,8 +740,7 @@ class RidePersistenceIT {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.message").value("Park at an authorized hub"));
 
-    verify(paymentPort, times(0))
-        .captureFinalCharge(any(UUID.class), any(UUID.class), any(UUID.class), any());
+    verify(paymentPort, times(0)).captureDeposit(any(), anyLong(), any());
   }
 
   @Requirement("KARTY-38")
@@ -843,15 +865,16 @@ class RidePersistenceIT {
   @Test
   void immediateRideRequiresDepositAuthorization() throws Exception {
     allowPaymentMethod(USER_ID);
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
+    when(paymentPort.authorizeDeposit(any()))
+        .thenReturn(AuthorizationResult.declined("sim_pi_declined", "declined"));
 
     startRide("K-101", USER_ID)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Update your payment method"));
+        .andExpect(jsonPath("$.message").value("The security deposit could not be authorized."));
 
     assertThat(count("rides")).isZero();
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeDeposit(any());
   }
 
   @Requirement("KARTY-37")
@@ -947,6 +970,7 @@ class RidePersistenceIT {
         .perform(
             post("/api/rides")
                 .header("Authorization", "Bearer " + token(userId, role))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType("application/json")
                 .content(rideJson(kartId)));
   }

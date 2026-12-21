@@ -12,7 +12,6 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.Year;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
@@ -73,7 +72,7 @@ public class RideSteps {
     try (var connection = E2eDatabaseSupport.openConnection();
         var statement =
             connection.prepareStatement(
-                "delete from payment_methods where user_id = "
+                "delete from payment_instruments where user_id = "
                     + "(select id from user_accounts where email = ?)")) {
       statement.setString(1, riderEmail);
       org.assertj.core.api.Assertions.assertThat(statement.executeUpdate()).isEqualTo(1);
@@ -175,9 +174,15 @@ public class RideSteps {
   @When("I request to start another ride on the {string} mini-kart through the API")
   public void requestSecondRide(String kartId) {
     var token = page().evaluate("sessionStorage.getItem('kartylicious.auth.token')");
-    secondRideResponse = page().request().post(E2eSupport.baseUrl() + "/api/rides",
-        RequestOptions.create().setHeader("Authorization", "Bearer " + token)
-            .setData(Map.of("hubId", "central-square", "kartId", kartId)));
+    secondRideResponse =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/rides",
+                RequestOptions.create()
+                    .setHeader("Authorization", "Bearer " + token)
+                    .setHeader("Idempotency-Key", UUID.randomUUID().toString())
+                    .setData(Map.of("hubId", "central-square", "kartId", kartId)));
   }
 
   @Then("I cannot start a ride on the {string} mini-kart")
@@ -377,6 +382,15 @@ public class RideSteps {
 
   private void configurePaymentMethod() {
     var token = page().evaluate("sessionStorage.getItem('kartylicious.auth.token')");
+    var setupResponse =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/account/payment-method/setup-intent",
+                RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+    if (setupResponse.status() != 200) {
+      throw new AssertionError("Could not start the ride E2E payment setup.");
+    }
     var response =
         page()
             .request()
@@ -384,16 +398,7 @@ public class RideSteps {
                 E2eSupport.baseUrl() + "/api/account/payment-method",
                 RequestOptions.create()
                     .setHeader("Authorization", "Bearer " + token)
-                    .setData(
-                        Map.of(
-                            "cardNumber",
-                            "4242424242424242",
-                            "expirationMonth",
-                            12,
-                            "expirationYear",
-                            Year.now().getValue() + 2,
-                            "cvv",
-                            "123")));
+                    .setData(Map.of("setupIntentId", "simsetup_visa_4242_12_2099")));
     if (response.status() != 200) {
       throw new AssertionError("Could not configure the ride E2E payment method.");
     }

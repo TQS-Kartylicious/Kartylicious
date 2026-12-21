@@ -30,8 +30,14 @@ public class RideExceptionHandler {
 
   @ExceptionHandler(RideDepositAuthorizationException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
-  public Map<String, String> deposit(RideDepositAuthorizationException exception) {
-    return Map.of("message", exception.getMessage());
+  public Map<String, Object> deposit(RideDepositAuthorizationException exception) {
+    var body = new java.util.LinkedHashMap<String, Object>();
+    body.put("message", exception.getMessage());
+    body.put("requiresAction", exception.requiresCustomerAction());
+    if (exception.clientSecret() != null) {
+      body.put("clientSecret", exception.clientSecret());
+    }
+    return body;
   }
 
   @ExceptionHandler(RideNotFoundException.class)

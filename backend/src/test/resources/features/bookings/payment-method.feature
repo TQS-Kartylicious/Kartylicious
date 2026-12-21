@@ -15,11 +15,11 @@ Feature: Manage payment method
       And the payment method is shown as Visa ending in 4242
 
     @BR12
-    Scenario: Reject invalid card details
+    Scenario: Reject an invalid payment method setup
       Given I am a newly registered End User without a payment method
       When I open Payment Settings
-      And I submit invalid card details
-      Then the payment settings show "Invalid card details"
+      And I submit an invalid payment method setup
+      Then the payment settings show "Invalid payment method setup."
 
     @BR7 @BR12
     Scenario: Replace an existing payment method

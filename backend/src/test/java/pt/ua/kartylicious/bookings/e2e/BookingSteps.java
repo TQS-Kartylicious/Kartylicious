@@ -10,7 +10,6 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import java.time.LocalDateTime;
-import java.time.Year;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
@@ -162,6 +161,15 @@ public class BookingSteps {
 
   private void configurePaymentMethod() {
     var token = page().evaluate("sessionStorage.getItem('kartylicious.auth.token')");
+    var setupResponse =
+        page()
+            .request()
+            .post(
+                E2eSupport.baseUrl() + "/api/account/payment-method/setup-intent",
+                RequestOptions.create().setHeader("Authorization", "Bearer " + token));
+    if (setupResponse.status() != 200) {
+      throw new AssertionError("Could not start the booking E2E payment setup.");
+    }
     var response =
         page()
             .request()
@@ -169,16 +177,7 @@ public class BookingSteps {
                 E2eSupport.baseUrl() + "/api/account/payment-method",
                 RequestOptions.create()
                     .setHeader("Authorization", "Bearer " + token)
-                    .setData(
-                        Map.of(
-                            "cardNumber",
-                            "4242424242424242",
-                            "expirationMonth",
-                            12,
-                            "expirationYear",
-                            Year.now().getValue() + 2,
-                            "cvv",
-                            "123")));
+                    .setData(Map.of("setupIntentId", "simsetup_visa_4242_12_2099")));
     if (response.status() != 200) {
       throw new AssertionError("Could not configure the booking E2E payment method.");
     }

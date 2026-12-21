@@ -21,7 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.payments.DepositAuthorizationService;
 import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
@@ -36,7 +36,7 @@ class ReservationLifecycleServiceTest {
 
   @Mock private BookingRepository bookingRepository;
   @Mock private HubRepository hubRepository;
-  @Mock private PaymentPort paymentPort;
+  @Mock private DepositAuthorizationService deposits;
 
   private ReservationLifecycleService service;
 
@@ -46,7 +46,7 @@ class ReservationLifecycleServiceTest {
         new ReservationLifecycleService(
             bookingRepository,
             hubRepository,
-            paymentPort,
+            deposits,
             Clock.fixed(NOW, ZoneOffset.UTC));
   }
 
@@ -78,7 +78,7 @@ class ReservationLifecycleServiceTest {
                 ended.startsAt(),
                 ended.endsAt(),
                 BookingStatus.EXPIRED));
-    verify(paymentPort).releaseSecurityDeposit(USER_ID, ended.id());
+    verify(deposits).releaseForBooking(ended.id());
     verify(hubRepository).reconcileReservedKart(KART_ID, false);
   }
 
@@ -94,8 +94,8 @@ class ReservationLifecycleServiceTest {
     when(bookingRepository.hasUnexpiredReservation(KART_ID, NOW)).thenReturn(true);
 
     assertThat(service.activeByKart(HUB_ID, KART_ID)).containsExactly(future);
-    verify(paymentPort).releaseSecurityDeposit(USER_ID, ended.id());
-    verify(paymentPort, never()).releaseSecurityDeposit(USER_ID, future.id());
+    verify(deposits).releaseForBooking(ended.id());
+    verify(deposits, never()).releaseForBooking(future.id());
     verify(hubRepository, never()).reconcileReservedKart(KART_ID, false);
     verify(hubRepository).reconcileReservedKart(KART_ID, true);
   }
@@ -109,7 +109,7 @@ class ReservationLifecycleServiceTest {
     assertThatThrownBy(() -> service.cancel(active.id(), UUID.randomUUID()))
         .isInstanceOf(BookingAccessDeniedException.class);
 
-    verifyNoInteractions(hubRepository, paymentPort);
+    verifyNoInteractions(hubRepository, deposits);
   }
 
   @Test
@@ -124,7 +124,7 @@ class ReservationLifecycleServiceTest {
         .isInstanceOf(ReservationNotCancellableException.class);
 
     verify(bookingRepository, never()).save(any());
-    verifyNoInteractions(paymentPort);
+    verifyNoInteractions(deposits);
   }
 
   private Booking booking(Instant startsAt, Instant endsAt) {

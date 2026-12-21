@@ -30,12 +30,36 @@ class KartUnavailableException extends BookingException {
 }
 
 class DepositAuthorizationException extends BookingException {
+  private final boolean requiresCustomerAction;
+  private final boolean pending;
+  private final String clientSecret;
+
   DepositAuthorizationException() {
-    super("Update your payment method");
+    this("Update your payment method", false, false, null);
   }
 
   DepositAuthorizationException(String message) {
+    this(message, false, false, null);
+  }
+
+  DepositAuthorizationException(
+      String message, boolean requiresCustomerAction, boolean pending, String clientSecret) {
     super(message);
+    this.requiresCustomerAction = requiresCustomerAction;
+    this.pending = pending;
+    this.clientSecret = clientSecret;
+  }
+
+  boolean requiresCustomerAction() {
+    return requiresCustomerAction;
+  }
+
+  boolean pending() {
+    return pending;
+  }
+
+  String clientSecret() {
+    return clientSecret;
   }
 }
 

@@ -1,8 +1,12 @@
 package pt.ua.kartylicious.rides;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,9 +17,19 @@ import pt.ua.kartylicious.bookings.ReservationLifecycleService;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Kart;
+import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
+import pt.ua.kartylicious.payments.AuthorizationStatus;
+import pt.ua.kartylicious.payments.DepositAuthorizationService;
+import pt.ua.kartylicious.payments.PaymentAttemptService;
+import pt.ua.kartylicious.payments.PaymentAttemptState;
+import pt.ua.kartylicious.payments.PaymentAttemptType;
+import pt.ua.kartylicious.payments.PaymentTransactionRunner;
+import pt.ua.kartylicious.payments.SettlementService;
+import pt.ua.kartylicious.payments.persistence.AuthorizationEntity;
+import pt.ua.kartylicious.payments.persistence.PaymentAttemptEntity;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.port.RideRepository;
 
@@ -31,6 +45,10 @@ public class RideService {
   private final PaymentPort paymentPort;
   private final TelemetryPort telemetryPort;
   private final MunicipalRulesProperties municipalRules;
+  private final PaymentAttemptService attempts;
+  private final DepositAuthorizationService deposits;
+  private final SettlementService settlements;
+  private final PaymentTransactionRunner transactions;
   private final Clock clock;
 
   public RideService(
@@ -42,6 +60,10 @@ public class RideService {
       PaymentPort paymentPort,
       TelemetryPort telemetryPort,
       MunicipalRulesProperties municipalRules,
+      PaymentAttemptService attempts,
+      DepositAuthorizationService deposits,
+      SettlementService settlements,
+      PaymentTransactionRunner transactions,
       Clock clock) {
     this.fareCalculator = fareCalculator;
     this.hubRepository = hubRepository;
@@ -51,6 +73,10 @@ public class RideService {
     this.paymentPort = paymentPort;
     this.telemetryPort = telemetryPort;
     this.municipalRules = municipalRules;
+    this.attempts = attempts;
+    this.deposits = deposits;
+    this.settlements = settlements;
+    this.transactions = transactions;
     this.clock = clock;
   }
 
@@ -63,24 +89,200 @@ public class RideService {
 
   @Transactional(readOnly = true)
   public RideReceiptResponse receipt(UUID rideId, UUID userId) {
-    return rideRepository.findCompletedByIdAndUser(rideId, userId)
-        .map(RideReceiptResponse::from)
+    return rideRepository
+        .findCompletedByIdAndUser(rideId, userId)
+        .map(this::receipt)
         .orElseThrow(RideNotFoundException::new);
   }
 
   @Transactional(readOnly = true)
   public List<RideReceiptResponse> history(UUID userId) {
-    return rideRepository.findCompletedByUser(userId).stream()
-        .map(RideReceiptResponse::from)
-        .toList();
+    return rideRepository.findCompletedByUser(userId).stream().map(this::receipt).toList();
   }
 
-  // This rejection happens before starting a kart or authorizing a deposit.
-  @Transactional(noRollbackFor = LowBatteryException.class)
-  public RideResponse start(RideRequest request, UUID userId) {
+  public RideResponse start(RideRequest request, UUID userId, String idempotencyKey) {
     if (request == null || request.hubId() == null || request.kartId() == null) {
       throw new RideValidationException("Hub and kart are required.");
     }
+    if (idempotencyKey == null || idempotencyKey.isBlank()) {
+      throw new RideValidationException("An Idempotency-Key header is required.");
+    }
+    var payloadHash =
+        payloadHash(request.hubId(), request.kartId(), request.bookingId());
+
+    var attempt = attempts.findByKey(userId, idempotencyKey).orElse(null);
+    if (attempt != null
+        && (!attempt.getPayloadHash().equals(payloadHash)
+            || attempt.getType() != PaymentAttemptType.IMMEDIATE_RIDE)) {
+      throw new PaymentAttemptService.IdempotencyConflictException();
+    }
+    if (attempt != null && attempt.getState() == PaymentAttemptState.FINALIZED) {
+      return rideRepository
+          .lockById(attempt.getRideId())
+          .map(ride -> toResponse(ride, "Ride started."))
+          .orElseThrow(RideNotFoundException::new);
+    }
+    if (attempt != null
+        && (attempt.getState() == PaymentAttemptState.DECLINED
+            || attempt.getState() == PaymentAttemptState.COMPENSATED)) {
+      throw new RideDepositAuthorizationException();
+    }
+
+    if (attempt == null) {
+      var proposedAttemptId = UUID.randomUUID();
+      attempt =
+          transactions.write(
+              () -> {
+                var existing = attempts.findByKey(userId, idempotencyKey).orElse(null);
+                if (existing != null) {
+                  return existing;
+                }
+                var reservation = prepareStart(request, userId);
+                var created =
+                    attempts.createOrResume(
+                        userId,
+                        idempotencyKey,
+                        payloadHash,
+                        PaymentAttemptType.IMMEDIATE_RIDE,
+                        request.hubId(),
+                        request.kartId(),
+                        proposedAttemptId);
+                if (reservation != null) {
+                  created = attempts.attachBooking(created.getId(), reservation.id());
+                }
+                return attempts.attachRide(created.getId(), UUID.randomUUID());
+              });
+    }
+
+    AuthorizationEntity reservationAuthorization = null;
+    UUID authorizationId;
+    if (attempt.getBookingId() != null) {
+      reservationAuthorization = deposits.authorizationForBooking(attempt.getBookingId())
+          .orElse(null);
+      if (reservationAuthorization == null
+          || reservationAuthorization.getStatus() != AuthorizationStatus.AUTHORIZED
+          || (reservationAuthorization.getCaptureBefore() != null
+              && !reservationAuthorization.getCaptureBefore().isAfter(clock.instant()))) {
+        attempts.remember(
+            attempt.getId(),
+            "Reservation authorization is unavailable or expired; renewal is required.");
+        throw new RideDepositAuthorizationException(
+            "This reservation's deposit authorization needs renewal before the ride can start.",
+            false);
+      }
+      authorizationId = reservationAuthorization.getId();
+      attempts.markReservedAuthorization(attempt.getId(), authorizationId);
+    } else {
+      var outcome = deposits.authorize(attempt.getId());
+      if (!outcome.result().authorized()) {
+        releaseClaim(attempt);
+        throw new RideDepositAuthorizationException(
+            outcome.result().requiresCustomerAction()
+                ? "Payment authentication is required before the ride can start."
+                : outcome.result().unknown()
+                    ? "Payment authorization is pending confirmation."
+                    : "The security deposit could not be authorized.",
+            outcome.result().requiresCustomerAction(),
+            outcome.result().clientSecret());
+      }
+      authorizationId = outcome.authorization().getId();
+    }
+
+    return finalizeStart(attempt, request, authorizationId);
+  }
+
+  private RideResponse finalizeStart(
+      PaymentAttemptEntity attempt, RideRequest request, UUID authorizationId) {
+    try {
+      var ride =
+          transactions.write(
+              () -> {
+                var locked = attempts.lock(attempt.getId());
+                if (locked.getState() == PaymentAttemptState.FINALIZED) {
+                  return rideRepository.lockById(locked.getRideId()).orElseThrow();
+                }
+                if (locked.getState() == PaymentAttemptState.AUTHORIZED) {
+                  locked.transitionTo(
+                      PaymentAttemptState.FINALIZATION_PENDING, clock.instant());
+                } else if (locked.getState() != PaymentAttemptState.FINALIZATION_PENDING) {
+                  throw new IllegalStateException(
+                      "Cannot finalize a ride from " + locked.getState() + ".");
+                }
+                var now = clock.instant();
+                if (!hubRepository.startKart(
+                    locked.getHubId(), locked.getKartId(), KartStatus.RESERVED)) {
+                  throw new RideKartUnavailableException();
+                }
+                var rideId = locked.getRideId();
+                var authorizationReference =
+                    locked.getBookingId() == null ? rideId : locked.getBookingId();
+                var started =
+                    new Ride(
+                        rideId,
+                        locked.getUserId(),
+                        locked.getHubId(),
+                        locked.getKartId(),
+                        now,
+                        null,
+                        null,
+                        null,
+                        authorizationReference,
+                        RideStatus.ACTIVE);
+                rideRepository.save(started);
+                locked.transitionTo(PaymentAttemptState.FINALIZED, clock.instant());
+                return started;
+              });
+      if (attempt.getBookingId() != null) {
+        reservationLifecycleService.completeById(attempt.getBookingId());
+      }
+      telemetryPort.rideStarted(ride.kartId());
+      return toResponse(ride, "Ride started.");
+    } catch (RuntimeException exception) {
+      compensateStart(attempt, authorizationId);
+      throw exception;
+    }
+  }
+
+  private void compensateStart(PaymentAttemptEntity attempt, UUID authorizationId) {
+    try {
+      transactions.writeVoid(
+          () -> {
+            var locked = attempts.lock(attempt.getId());
+            if (locked.getState() == PaymentAttemptState.FINALIZATION_PENDING) {
+              locked.transitionTo(PaymentAttemptState.COMPENSATION_PENDING, clock.instant());
+            }
+          });
+      if (attempt.getBookingId() == null && authorizationId != null) {
+        deposits.release(attempt.getId(), authorizationId);
+      } else if (attempt.getBookingId() != null) {
+        // A reserved ride shares the booking's deposit. Compensate only the ride attempt and keep
+        // the reservation and its authorization alive.
+        transactions.writeVoid(
+            () -> {
+              var locked = attempts.lock(attempt.getId());
+              if (locked.getState() == PaymentAttemptState.COMPENSATION_PENDING) {
+                locked.transitionTo(PaymentAttemptState.COMPENSATED, clock.instant());
+              }
+            });
+      }
+    } finally {
+      releaseClaim(attempt);
+    }
+  }
+
+  private void releaseClaim(PaymentAttemptEntity attempt) {
+    try {
+      hubRepository.reconcileReservedKart(
+          attempt.getKartId(),
+          reservationLifecycleService.hasUnexpiredReservationAtHub(
+              attempt.getHubId(), attempt.getKartId(), clock.instant()));
+    } catch (RuntimeException ignored) {
+      // The recovery worker will reconcile an unclaimed kart on the next pass.
+    }
+  }
+
+  /** Validates and provisionally claims the kart before any provider call. */
+  private Booking prepareStart(RideRequest request, UUID userId) {
     var user =
         userAccountRepository
             .lockById(userId)
@@ -123,48 +325,63 @@ public class RideService {
       throw new RideKartUnavailableException();
     }
     if (validReservation == null && !paymentPort.hasPaymentMethod(userId)) {
-      throw new RideDepositAuthorizationException("Add a payment method first.");
+      throw new RideDepositAuthorizationException("Add a payment method first.", false);
     }
-
-    if (!hubRepository.startKart(request.hubId(), request.kartId(), expectedStatus)) {
+    if (validReservation != null) {
+      return validReservation;
+    }
+    if (hubRepository.reserveKart(request.hubId(), request.kartId())
+        != KartReservationResult.RESERVED) {
       throw new RideKartUnavailableException();
     }
-    var rideId = UUID.randomUUID();
-    var authorizationId = validReservation == null ? rideId : validReservation.id();
-    var authorized = validReservation == null
-        ? paymentPort.authorizeSecurityDeposit(userId, authorizationId)
-        : paymentPort.hasAuthorizedDeposit(userId, authorizationId);
-    if (!authorized) {
-      throw new RideDepositAuthorizationException(validReservation == null);
-    }
-    var ride =
-        new Ride(
-            rideId,
-            userId,
-            request.hubId(),
-            request.kartId(),
-            now,
-            null,
-            null,
-            null,
-            authorizationId,
-            RideStatus.ACTIVE);
-    rideRepository.save(ride);
-    if (validReservation != null) {
-      reservationLifecycleService.complete(validReservation);
-    }
-    telemetryPort.rideStarted(ride.kartId());
-    return toResponse(ride, "Ride started.");
+    return null;
   }
 
-  @Transactional
-  public RideCompletionResponse end(
-      UUID rideId, RideCompletionRequest request, UUID userId) {
+  public RideCompletionResponse end(UUID rideId, RideCompletionRequest request, UUID userId) {
     if (request == null || request.hubId() == null || request.hubId().isBlank()) {
       throw new RideValidationException("Destination hub is required.");
     }
-    var ride =
-        rideRepository.lockById(rideId).orElseThrow(RideNotFoundException::new);
+    var completion = transactions.write(() -> completePhysicalRide(rideId, request, userId));
+    try {
+      var outcome =
+          settlements.settle(
+              rideId,
+              userId,
+              completion.ride().paymentAuthorizationId(),
+              completion.fareMinor());
+      return new RideCompletionResponse(
+          rideId,
+          request.hubId(),
+          completion.endedAt(),
+          RideStatus.COMPLETED.name(),
+          completion.returnedStatus().name(),
+          completion.fare().total(),
+          outcome.message(),
+          completion.fare(),
+          outcome.settlement().getStatus().name(),
+          outcome.settled(),
+          outcome.clientSecret());
+    } catch (RuntimeException settlementFailure) {
+      // The kart is already physically returned and the ride is persisted. A payment outage must
+      // never make the return look unsuccessful; the durable settlement stays PENDING.
+      return new RideCompletionResponse(
+          rideId,
+          request.hubId(),
+          completion.endedAt(),
+          RideStatus.COMPLETED.name(),
+          completion.returnedStatus().name(),
+          completion.fare().total(),
+          "Ride completed. Payment is pending and will be retried.",
+          completion.fare(),
+          "PENDING",
+          false,
+          null);
+    }
+  }
+
+  private PhysicalCompletion completePhysicalRide(
+      UUID rideId, RideCompletionRequest request, UUID userId) {
+    var ride = rideRepository.lockById(rideId).orElseThrow(RideNotFoundException::new);
     if (!ride.userId().equals(userId)) {
       throw new RideAccessDeniedException();
     }
@@ -172,8 +389,7 @@ public class RideService {
       throw new RideAlreadyCompletedException();
     }
 
-    var kart =
-        hubRepository.lockKartById(ride.kartId()).orElseThrow(RideCompletionException::new);
+    var kart = hubRepository.lockKartById(ride.kartId()).orElseThrow(RideCompletionException::new);
     var destinationHub =
         hubRepository.lockHub(request.hubId()).orElseThrow(UnauthorizedHubException::new);
     var telemetry =
@@ -184,7 +400,6 @@ public class RideService {
         || telemetry.recordedAt().isAfter(clock.instant())) {
       throw new UnauthorizedHubException();
     }
-
     if (destinationHub.occupancy() >= destinationHub.capacity()) {
       throw new HubFullException();
     }
@@ -193,14 +408,18 @@ public class RideService {
     if (endedAt.isBefore(ride.startedAt())) {
       throw new RideValidationException("Ride end time cannot precede its start time.");
     }
-    if (ride.paymentAuthorizationId() == null) {
-      throw new FinalPaymentException();
+    var fare = calculateFare(ride, endedAt).orElse(null);
+    if (fare == null) {
+      // The physical return still completes; settlement resolves the missing authorization.
+      fare = new RideFare(java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+          java.math.BigDecimal.ZERO);
     }
-    var fare = calculateFare(ride, endedAt).orElseThrow(RideCompletionException::new);
     var finalCharge = fare.total();
     var returnedStatus =
         returnedStatus(
-            kart.active(), telemetry.batteryLevel(), kart.criticalFault() || telemetry.criticalFault());
+            kart.active(),
+            telemetry.batteryLevel(),
+            kart.criticalFault() || telemetry.criticalFault());
     if (returnedStatus == KartStatus.AVAILABLE
         && ride.hubId().equals(destinationHub.id())
         && reservationLifecycleService.hasUnexpiredReservationAtHub(
@@ -211,14 +430,9 @@ public class RideService {
     if (!telemetryPort.lockVehicle(ride.kartId())) {
       throw new VehicleLockException();
     }
-    if (!paymentPort.captureFinalCharge(
-        userId, ride.paymentAuthorizationId(), ride.id(), finalCharge)) {
-      throw new FinalPaymentException();
-    }
     if (!hubRepository.parkKartAtHub(request.hubId(), ride.kartId(), returnedStatus)) {
       throw new RideCompletionException();
     }
-
     var completedRide =
         new Ride(
             ride.id(),
@@ -233,15 +447,8 @@ public class RideService {
             RideStatus.COMPLETED,
             fare);
     rideRepository.save(completedRide);
-    return new RideCompletionResponse(
-        ride.id(),
-        request.hubId(),
-        endedAt,
-        RideStatus.COMPLETED.name(),
-        returnedStatus.name(),
-        finalCharge,
-        "Ride completed.",
-        fare);
+    return new PhysicalCompletion(completedRide, endedAt, returnedStatus, fare,
+        PaymentPort.toMinorUnits(finalCharge));
   }
 
   private Kart findKart(String hubId, String kartId) {
@@ -272,18 +479,18 @@ public class RideService {
     if (authorizationId == null || duration.isNegative()) {
       return Optional.empty();
     }
-    // Immediate rides authorize their own ID. Reserved rides use the booking's authorization.
     if (ride.id().equals(authorizationId)) {
       var overtime =
           duration.compareTo(Duration.ofMinutes(municipalRules.getMaximumRideDurationMinutes())) > 0;
       return Optional.of(fareCalculator.calculate(duration, overtime));
     }
     return reservationLifecycleService.completedReservationEnd(authorizationId, ride.userId())
-        .map(reservationEnd -> fareCalculator.calculate(duration, chargeTime.isAfter(reservationEnd)));
+        .map(
+            reservationEnd ->
+                fareCalculator.calculate(duration, chargeTime.isAfter(reservationEnd)));
   }
 
-  private KartStatus returnedStatus(
-      boolean active, int batteryLevel, boolean criticalFault) {
+  private KartStatus returnedStatus(boolean active, int batteryLevel, boolean criticalFault) {
     if (!active) {
       return KartStatus.INACTIVE;
     }
@@ -295,9 +502,41 @@ public class RideService {
         : KartStatus.AVAILABLE;
   }
 
+  private RideReceiptResponse receipt(Ride ride) {
+    return settlements
+        .find(ride.id())
+        .map(settlement -> RideReceiptResponse.from(ride, settlement))
+        .orElseGet(() -> RideReceiptResponse.from(ride));
+  }
+
   private RideResponse toResponse(Ride ride, String message) {
     return new RideResponse(
-        ride.id(), ride.hubId(), ride.kartId(), ride.startedAt(), ride.status().name(), message,
+        ride.id(),
+        ride.hubId(),
+        ride.kartId(),
+        ride.startedAt(),
+        ride.status().name(),
+        message,
         calculateFare(ride, clock.instant()).map(RideFare::total).orElse(null));
   }
+
+  private String payloadHash(String hubId, String kartId, UUID bookingId) {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of()
+          .formatHex(
+              digest.digest(
+                  (hubId + "|" + kartId + "|" + bookingId)
+                      .getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException exception) {
+      throw new IllegalStateException(exception);
+    }
+  }
+
+  private record PhysicalCompletion(
+      Ride ride,
+      Instant endedAt,
+      KartStatus returnedStatus,
+      RideFare fare,
+      long fareMinor) {}
 }

@@ -10,7 +10,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import java.time.Instant;
-import java.time.Year;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -29,7 +28,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
@@ -66,8 +64,12 @@ class MaintenanceTicketPersistenceIT {
 
   @BeforeEach
   void resetMaintenanceState() {
-    jdbcTemplate.update("delete from payment_settlements");
-    jdbcTemplate.update("delete from payment_authorizations");
+    jdbcTemplate.update("delete from ride_settlements");
+    jdbcTemplate.update("delete from payment_operations");
+    jdbcTemplate.update("delete from payment_authorization_generations");
+    jdbcTemplate.update("delete from payment_attempts");
+    jdbcTemplate.update("delete from payment_instruments");
+    jdbcTemplate.update("delete from payment_customers");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -471,8 +473,8 @@ class MaintenanceTicketPersistenceIT {
   }
 
   private void configurePaymentMethod(UUID userId) {
-    paymentPort.savePaymentMethod(
-        userId, new PaymentCardDetails("4111111111111111", 12, Year.now().getValue() + 2, "123"));
+    var session = paymentPort.createSetupSession(userId);
+    paymentPort.completeSetup(userId, session.setupIntentId()).orElseThrow();
   }
 
   private boolean criticalFault() {

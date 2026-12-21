@@ -28,7 +28,20 @@ public class BookingExceptionHandler {
 
   @ExceptionHandler(DepositAuthorizationException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
-  public Map<String, String> deposit(DepositAuthorizationException exception) {
+  public Map<String, Object> deposit(DepositAuthorizationException exception) {
+    var body = new java.util.LinkedHashMap<String, Object>();
+    body.put("message", exception.getMessage());
+    body.put("requiresAction", exception.requiresCustomerAction());
+    body.put("pending", exception.pending());
+    if (exception.clientSecret() != null) {
+      body.put("clientSecret", exception.clientSecret());
+    }
+    return body;
+  }
+
+  @ExceptionHandler(pt.ua.kartylicious.payments.PaymentAttemptService.IdempotencyConflictException.class)
+  @ResponseStatus(HttpStatus.CONFLICT)
+  public Map<String, String> idempotencyConflict(RuntimeException exception) {
     return Map.of("message", exception.getMessage());
   }
 

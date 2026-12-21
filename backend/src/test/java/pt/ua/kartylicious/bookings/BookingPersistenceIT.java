@@ -47,8 +47,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentPort.AuthorizationResult;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.registration.UserAccount;
@@ -91,9 +91,13 @@ class BookingPersistenceIT {
 
   @BeforeEach
   void resetBookingState() {
-    jdbcTemplate.update("delete from payment_settlements");
-    jdbcTemplate.update("delete from payment_authorizations");
-    jdbcTemplate.update("delete from payment_methods");
+    jdbcTemplate.update("delete from stripe_webhook_events");
+    jdbcTemplate.update("delete from ride_settlements");
+    jdbcTemplate.update("delete from payment_operations");
+    jdbcTemplate.update("delete from payment_authorization_generations");
+    jdbcTemplate.update("delete from payment_attempts");
+    jdbcTemplate.update("delete from payment_instruments");
+    jdbcTemplate.update("delete from payment_customers");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -123,14 +127,17 @@ class BookingPersistenceIT {
     var token = endUserBearer(rider);
     var newHub = bookingJson(FIRST_KART_ID, 15, 30).replace(HUB_ID, "riverside-park");
     mockMvc.perform(post("/api/bookings").header("Authorization", token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON).content(newHub))
         .andExpect(status().isConflict());
     mockMvc.perform(post("/api/rides").header("Authorization", token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"hubId\":\"riverside-park\",\"kartId\":\"K-101\"}"))
         .andExpect(status().isConflict());
     ensurePaymentMethod(rider);
     mockMvc.perform(post("/api/bookings").header("Authorization", token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(bookingJson(FIRST_KART_ID, 30, 50).replace(HUB_ID, "riverside-park")))
         .andExpect(status().isOk());
@@ -163,7 +170,7 @@ class BookingPersistenceIT {
     assertKartStatus("IN_MAINTENANCE");
     assertThatCount("maintenance_tickets", 1);
     assertThatCount("bookings", 0);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).authorizeDeposit(any());
   }
 
   @ParameterizedTest
@@ -193,7 +200,8 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(expiry ? BookingStatus.EXPIRED : BookingStatus.CANCELLED);
     assertKartStatus(expected);
-    verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
+    verify(paymentPort).releaseAuthorization(any());
   }
 
   @Requirement("KARTY-36")
@@ -204,6 +212,7 @@ class BookingPersistenceIT {
         .perform(
             post("/api/bookings")
                 .header("Authorization", bearer(endUserToken(FIRST_USER_ID, "END_USER")))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 30)))
         .andExpect(status().isOk())
@@ -230,6 +239,7 @@ class BookingPersistenceIT {
         .perform(
             post("/api/bookings")
                 .header("Authorization", bearer(endUserToken(FIRST_USER_ID, "END_USER")))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 70)))
         .andExpect(status().isOk())
@@ -241,6 +251,7 @@ class BookingPersistenceIT {
         .perform(
             post("/api/bookings")
                 .header("Authorization", bearer(endUserToken(FIRST_USER_ID, "END_USER")))
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(bookingJson(FIRST_KART_ID, 10, 71)))
         .andExpect(status().isBadRequest())
@@ -289,6 +300,7 @@ class BookingPersistenceIT {
         .andExpect(status().isOk());
 
     resetBookingState();
+    ensurePaymentMethod(FIRST_USER_ID);
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), "K-103", 10, 20)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.message").value("The kart is no longer available."));
@@ -300,11 +312,13 @@ class BookingPersistenceIT {
   @Test
   void failedDepositAuthorizationDoesNotCreateAReservation() throws Exception {
     ensurePaymentMethod(FIRST_USER_ID);
-    doReturn(false).when(paymentPort).authorizeSecurityDeposit(any(), any());
+    doReturn(AuthorizationResult.declined("sim_pi_declined", "declined"))
+        .when(paymentPort)
+        .authorizeDeposit(any());
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Update your payment method"));
+        .andExpect(jsonPath("$.message").value("The security deposit could not be authorized."));
 
     assertThatCount("bookings", 0);
     assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
@@ -316,6 +330,7 @@ class BookingPersistenceIT {
     mockMvc
         .perform(post("/api/bookings")
             .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(bookingJson(FIRST_KART_ID, 10, 20)))
         .andExpect(status().isPaymentRequired())
@@ -324,6 +339,7 @@ class BookingPersistenceIT {
     mockMvc
         .perform(post("/api/rides")
             .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"hubId\":\"central-square\",\"kartId\":\"K-101\"}"))
         .andExpect(status().isPaymentRequired())
@@ -331,7 +347,7 @@ class BookingPersistenceIT {
 
     assertThatCount("bookings", 0);
     assertThatCount("rides", 0);
-    assertThatCount("payment_authorizations", 0);
+    assertThatCount("payment_authorization_generations", 0);
     assertKartStatus("AVAILABLE");
   }
 
@@ -344,15 +360,22 @@ class BookingPersistenceIT {
         .andExpect(status().isNoContent());
 
     mockMvc
+        .perform(post("/api/account/payment-method/setup-intent")
+            .header("Authorization", authorization))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.provider").value("simulated"))
+        .andExpect(jsonPath("$.setupIntentId").value("simsetup_visa_4242_12_2099"));
+
+    mockMvc
         .perform(put("/api/account/payment-method")
             .header("Authorization", authorization)
             .contentType(MediaType.APPLICATION_JSON)
-            .content(paymentMethodJson("4111111111111111", "123")))
+            .content(paymentMethodJson("simsetup_visa_4242_12_2099")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.message").value("Payment method saved."))
         .andExpect(jsonPath("$.brand").value("Visa"))
-        .andExpect(jsonPath("$.lastFour").value("1111"))
-        .andExpect(jsonPath("$.paymentToken").doesNotExist())
+        .andExpect(jsonPath("$.lastFour").value("4242"))
+        .andExpect(jsonPath("$.setupIntentId").doesNotExist())
         .andExpect(jsonPath("$.cardNumber").doesNotExist())
         .andExpect(jsonPath("$.cvv").doesNotExist());
 
@@ -360,37 +383,34 @@ class BookingPersistenceIT {
         .perform(put("/api/account/payment-method")
             .header("Authorization", authorization)
             .contentType(MediaType.APPLICATION_JSON)
-            .content(paymentMethodJson("5555555555554444", "321")))
+            .content(paymentMethodJson("simsetup_mastercard_4444_12_2099")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.message").value("Payment method saved."))
         .andExpect(jsonPath("$.brand").value("Mastercard"))
-        .andExpect(jsonPath("$.lastFour").value("4444"))
-        .andExpect(jsonPath("$.token").doesNotExist());
+        .andExpect(jsonPath("$.lastFour").value("4444"));
 
     mockMvc
         .perform(get("/api/account/payment-method").header("Authorization", authorization))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.brand").value("Mastercard"))
         .andExpect(jsonPath("$.lastFour").value("4444"))
-        .andExpect(jsonPath("$.token").doesNotExist());
+        .andExpect(jsonPath("$.setupIntentId").doesNotExist());
   }
 
   @Test
   @Requirement("KARTY-42")
   void invalidPaymentMethodUpdateRetainsTheExistingMethod() throws Exception {
     ensurePaymentMethod(FIRST_USER_ID);
-    var originalToken = paymentToken(FIRST_USER_ID);
     var originalSummary = paymentPort.findPaymentMethod(FIRST_USER_ID).orElseThrow();
 
     mockMvc
         .perform(put("/api/account/payment-method")
             .header("Authorization", endUserBearer(FIRST_USER_ID))
             .contentType(MediaType.APPLICATION_JSON)
-            .content(paymentMethodJson("4111111111111112", "123")))
+            .content(paymentMethodJson("4111111111111111")))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("Invalid card details"));
+        .andExpect(jsonPath("$.message").value("Invalid payment method setup."));
 
-    assertThat(paymentToken(FIRST_USER_ID)).isEqualTo(originalToken);
     assertThat(paymentPort.findPaymentMethod(FIRST_USER_ID)).contains(originalSummary);
   }
 
@@ -406,7 +426,7 @@ class BookingPersistenceIT {
     mockMvc
         .perform(put("/api/account/payment-method")
             .contentType(MediaType.APPLICATION_JSON)
-            .content(paymentMethodJson("4111111111111111", "123")))
+            .content(paymentMethodJson("simsetup_visa_4242_12_2099")))
         .andExpect(status().isUnauthorized());
 
     for (var role : List.of(UserRole.OPERATOR, UserRole.MUNICIPAL_WORKER, UserRole.ADMIN)) {
@@ -430,15 +450,15 @@ class BookingPersistenceIT {
   void reservedRideStartsAfterCurrentMethodIsReplacedByNoMethod() throws Exception {
     var bookingId = createReservation();
     makeReservationCurrent(bookingId);
-    jdbcTemplate.update("delete from payment_methods where user_id = ?", FIRST_USER_ID);
+    jdbcTemplate.update("delete from payment_instruments where user_id = ?", FIRST_USER_ID);
 
     startReservedRide(bookingId).andExpect(status().isOk());
 
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.COMPLETED);
     assertThatCount("rides where payment_authorization_id = '" + bookingId + "'", 1);
-    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
-    verify(paymentPort, times(1)).authorizeSecurityDeposit(FIRST_USER_ID, bookingId);
+    assertThat(authorizationStatus(bookingId)).isEqualTo("AUTHORIZED");
+    verify(paymentPort, times(1)).authorizeDeposit(any());
   }
 
   @Requirement("KARTY-36")
@@ -454,17 +474,11 @@ class BookingPersistenceIT {
   @Requirement("KARTY-36")
   @Test
   void expiredBookingIsNotListedAndReleasesItsKartAndDeposit() throws Exception {
-    var bookingId = UUID.randomUUID();
-    bookingRepository.save(
-        new Booking(
-            bookingId,
-            FIRST_USER_ID,
-            HUB_ID,
-            FIRST_KART_ID,
-            Instant.now().minusSeconds(1_200),
-            Instant.now().minusSeconds(600),
-            BookingStatus.ACTIVE));
-    jdbcTemplate.update("update karts set status = 'RESERVED' where id = 'K-101'");
+    var bookingId = createReservation();
+    jdbcTemplate.update(
+        "update bookings set starts_at = current_timestamp - interval '20 minutes', "
+            + "ends_at = current_timestamp - interval '1 minute' where id = ?",
+        bookingId);
 
     mockMvc
         .perform(
@@ -475,7 +489,8 @@ class BookingPersistenceIT {
 
     assertThatCount("bookings where id = '" + bookingId + "' and status = 'EXPIRED'", 1);
     assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
-    verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
+    verify(paymentPort).releaseAuthorization(any());
   }
 
   @Requirement("KARTY-36")
@@ -522,11 +537,10 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.CANCELLED);
     assertKartStatus("AVAILABLE");
-    verify(paymentPort).authorizeSecurityDeposit(FIRST_USER_ID, bookingId);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
-    verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
-    assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
-    assertThatCount("payment_settlements", 0);
+    verify(paymentPort).authorizeDeposit(any());
+    verify(paymentPort).releaseAuthorization(any());
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
+    assertThatCount("ride_settlements", 0);
     mockMvc
         .perform(get("/api/bookings/active").header("Authorization", endUserBearer(FIRST_USER_ID)))
         .andExpect(status().isOk())
@@ -542,7 +556,7 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
     assertKartStatus("RESERVED");
-    verify(paymentPort, never()).releaseSecurityDeposit(any(), any());
+    verify(paymentPort, never()).releaseAuthorization(any());
   }
 
   @Test
@@ -557,8 +571,8 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.COMPLETED);
     assertKartStatus("IN_USE");
-    verify(paymentPort, never()).releaseSecurityDeposit(any(), any());
-    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
+    verify(paymentPort, never()).releaseAuthorization(any());
+    assertThat(authorizationStatus(bookingId)).isEqualTo("AUTHORIZED");
   }
 
   @Test
@@ -574,7 +588,7 @@ class BookingPersistenceIT {
 
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
-    verify(paymentPort, never()).releaseSecurityDeposit(any(), any());
+    verify(paymentPort, never()).releaseAuthorization(any());
   }
 
   @Test
@@ -591,8 +605,9 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(nextBookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
     assertKartStatus("RESERVED");
-    verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
-    verify(paymentPort, never()).releaseSecurityDeposit(otherUser, nextBookingId);
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
+    assertThat(authorizationStatus(nextBookingId)).isEqualTo("AUTHORIZED");
+    verify(paymentPort).releaseAuthorization(any());
   }
 
   @ParameterizedTest
@@ -618,7 +633,7 @@ class BookingPersistenceIT {
     cancelBooking(bookingId, FIRST_USER_ID).andExpect(status().isOk());
 
     assertKartStatus(expected);
-    verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
+    verify(paymentPort).releaseAuthorization(any());
   }
 
   @Test
@@ -655,17 +670,19 @@ class BookingPersistenceIT {
 
     assertThat(List.of(cancellationStatus, rideStatus)).containsExactlyInAnyOrder(200, 409);
     var booking = bookingRepository.findById(bookingId).orElseThrow();
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeDeposit(any());
     if (cancellationStatus == 200) {
       assertThat(booking.status()).isEqualTo(BookingStatus.CANCELLED);
       assertKartStatus("AVAILABLE");
       assertThatCount("rides", 0);
-      verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
+      assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
+      verify(paymentPort).releaseAuthorization(any());
     } else {
       assertThat(booking.status()).isEqualTo(BookingStatus.COMPLETED);
       assertKartStatus("IN_USE");
       assertThatCount("rides where payment_authorization_id = '" + bookingId + "'", 1);
-      verify(paymentPort, never()).releaseSecurityDeposit(any(), any());
+      assertThat(authorizationStatus(bookingId)).isEqualTo("AUTHORIZED");
+      verify(paymentPort, never()).releaseAuthorization(any());
     }
   }
 
@@ -677,17 +694,17 @@ class BookingPersistenceIT {
     new TransactionTemplate(transactionManager).executeWithoutResult(
         transaction -> {
           assertThat(bookingService.cancel(bookingId, FIRST_USER_ID).status()).isEqualTo("CANCELLED");
-          assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
+          assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
           transaction.setRollbackOnly();
         });
 
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
     assertKartStatus("RESERVED");
-    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
+    assertThat(authorizationStatus(bookingId)).isEqualTo("AUTHORIZED");
 
     cancelBooking(bookingId, FIRST_USER_ID).andExpect(status().isOk());
-    assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
   }
 
   private UUID createReservation() throws Exception {
@@ -698,21 +715,16 @@ class BookingPersistenceIT {
 
   private void ensurePaymentMethod(UUID userId) {
     if (!paymentPort.hasPaymentMethod(userId)) {
-      paymentPort.savePaymentMethod(
-          userId, new PaymentCardDetails("4111111111111111", 12, 2099, "123"));
+      var session = paymentPort.createSetupSession(userId);
+      paymentPort.completeSetup(userId, session.setupIntentId());
     }
   }
 
-  private String paymentMethodJson(String cardNumber, String cvv) {
+  private String paymentMethodJson(String setupIntentId) {
     return """
-        {"cardNumber":"%s","expirationMonth":12,"expirationYear":2099,"cvv":"%s"}
+        {"setupIntentId":"%s"}
         """
-        .formatted(cardNumber, cvv);
-  }
-
-  private UUID paymentToken(UUID userId) {
-    return jdbcTemplate.queryForObject(
-        "select payment_token from payment_methods where user_id = ?", UUID.class, userId);
+        .formatted(setupIntentId);
   }
 
   @Test
@@ -730,25 +742,28 @@ class BookingPersistenceIT {
           assertThat(bookingService.activeBookings(FIRST_USER_ID)).isEmpty();
           assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
               .isEqualTo(BookingStatus.EXPIRED);
-          assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
+          assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
           transaction.setRollbackOnly();
         });
 
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.ACTIVE);
     assertKartStatus("RESERVED");
-    assertThat(paymentStatus(bookingId)).isEqualTo("AUTHORIZED");
+    assertThat(authorizationStatus(bookingId)).isEqualTo("AUTHORIZED");
 
     assertThat(bookingService.activeBookings(FIRST_USER_ID)).isEmpty();
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.EXPIRED);
     assertKartStatus("LOW_BATTERY");
-    assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
+    assertThat(authorizationStatus(bookingId)).isEqualTo("RELEASED");
   }
 
-  private String paymentStatus(UUID operationId) {
+  private String authorizationStatus(UUID bookingId) {
     return jdbcTemplate.queryForObject(
-        "select status from payment_authorizations where operation_id = ?", String.class, operationId);
+        "select status from payment_authorization_generations "
+            + "where booking_id = ? order by generation desc limit 1",
+        String.class,
+        bookingId);
   }
 
   private void makeReservationCurrent(UUID bookingId) {
@@ -770,6 +785,7 @@ class BookingPersistenceIT {
     return mockMvc.perform(
         post("/api/rides")
             .header("Authorization", endUserBearer(FIRST_USER_ID))
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(
                 """
@@ -804,6 +820,7 @@ class BookingPersistenceIT {
     return mockMvc.perform(
         post("/api/bookings")
             .header("Authorization", token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
             .content(bookingJson(kartId, startMinute, endMinute)));
   }

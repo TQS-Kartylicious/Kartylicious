@@ -1,13 +1,26 @@
 import { apiFetch } from './apiClient.js'
 
-export async function createBooking(request, token) {
+function idempotencyHeaders(idempotencyKey) {
+  return idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}
+}
+
+export async function createBooking(request, token, idempotencyKey) {
   const response = await apiFetch('/api/bookings', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...idempotencyHeaders(idempotencyKey),
+    },
     body: JSON.stringify(request),
   }, token)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message || 'We could not confirm this booking.')
+  if (!response.ok) {
+    const failure = new Error(body.message || 'We could not confirm this booking.')
+    failure.requiresAction = body.requiresAction === true
+    failure.pending = body.pending === true
+    failure.clientSecret = body.clientSecret || null
+    throw failure
+  }
   return body
 }
 

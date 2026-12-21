@@ -3,11 +3,11 @@ package pt.ua.kartylicious.bookings.e2e;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Route;
 import com.microsoft.playwright.options.AriaRole;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
-import java.time.Year;
 import java.util.UUID;
 import pt.ua.kartylicious.e2e.support.E2eSupport;
 import pt.ua.kartylicious.e2e.support.PlaywrightContext;
@@ -45,19 +45,60 @@ public class PaymentMethodSteps {
 
   @When("I save a valid Visa payment method")
   public void saveVisa() {
-    submitCard("4242424242424242");
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Add payment method").setExact(true))
+        .click();
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Save payment method").setExact(true))
+        .click();
     assertThat(page().getByText("Payment method saved.", new Page.GetByTextOptions().setExact(true)))
         .isVisible();
   }
 
-  @When("I submit invalid card details")
-  public void submitInvalidCard() {
-    submitCard("4242424242424243");
+  @When("I submit an invalid payment method setup")
+  public void submitInvalidPaymentMethodSetup() {
+    page()
+        .route(
+            "**/api/account/payment-method",
+            route -> {
+              if (!route.request().method().equals("PUT")) {
+                route.resume();
+                return;
+              }
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(400)
+                      .setContentType("application/json")
+                      .setBody("{\"message\":\"Invalid payment method setup.\"}"));
+            });
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Add payment method").setExact(true))
+        .click();
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Save payment method").setExact(true))
+        .click();
   }
 
   @When("I replace it with a valid Mastercard")
   public void replaceWithMastercard() {
-    submitCard("5555555555554444");
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Update payment method").setExact(true))
+        .click();
+    page()
+        .getByRole(
+            AriaRole.BUTTON,
+            new Page.GetByRoleOptions().setName("Save payment method").setExact(true))
+        .click();
   }
 
   @Then("the payment method is shown as Visa ending in 4242")
@@ -83,13 +124,5 @@ public class PaymentMethodSteps {
   @Then("the payment settings show {string}")
   public void paymentSettingsShow(String message) {
     assertThat(page().getByText(message, new Page.GetByTextOptions().setExact(true))).isVisible();
-  }
-
-  private void submitCard(String number) {
-    page().getByLabel("Card number").fill(number);
-    page().getByLabel("Expiration month").fill("12");
-    page().getByLabel("Expiration year").fill(String.valueOf(Year.now().getValue() + 2));
-    page().getByLabel("CVV").fill("123");
-    page().locator(".payment-settings__form button").click();
   }
 }

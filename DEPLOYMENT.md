@@ -183,28 +183,49 @@ never runs `docker compose down -v`.
   `performance/seed.sql` are destructive or disposable fixtures. They are not
   part of the production Compose file and must not be run against production.
 
-### Hibernate schema update
+### Flyway migrations and the payment schema cutover
 
-There is currently no Flyway or Liquibase migration set in the repository.
-`spring.jpa.hibernate.ddl-auto` is `update`, and the production Compose file
-makes that explicit with `SPRING_JPA_HIBERNATE_DDL_AUTO=update`.
+The backend now ships a versioned Flyway migration set in
+`backend/src/main/resources/db/migration`. Flyway runs before Hibernate on
+startup. `spring.flyway.baseline-on-migrate=true` and
+`spring.flyway.baseline-version=0` let it adopt an existing database without
+recreating data.
 
-Implications:
+The payment migration is deliberately expand-first and non-destructive:
 
-- Hibernate compares the entity model with the live schema and applies changes
-  at application startup. There is no versioned migration history, no
-  repeatable migration step and no built-in down/rollback.
-- A schema change is coupled to the image rollout. If the new backend fails
-  after changing the schema, rolling back the image does not roll back the
-  schema. A change that is not backward compatible needs a manual plan.
-- `update` is acceptable for the current single-instance demonstration
-  deployment, but it is not the recommended long-term production strategy.
+| Version | Purpose |
+| --- | --- |
+| `V1__payment_expand.sql` | Creates `payment_customers`, `payment_instruments`, `payment_attempts`, `payment_operations`, `payment_authorization_generations`, `ride_settlements` and `stripe_webhook_events`. Adds a `provider` marker to the legacy `payment_methods` and `payment_authorizations` tables when they exist. |
+| `V2__payment_legacy_markers.sql` | Marks legacy synthetic rows as `SIMULATED`. No Stripe identifiers are invented. |
 
-Recommended follow-up, not done here to avoid changing the database strategy
-silently: introduce Flyway, baseline the existing schema, replace `update`
-with `validate`, and review each migration before deployment. Until that work
-is scheduled, keep schema changes backward compatible and take a database
-backup before a release that changes entities.
+The legacy payment tables are kept for audit and rollback. They are no longer
+written by the application. `spring.jpa.hibernate.ddl-auto` remains `update`
+for this release so the existing demonstration database can be adopted without
+a manual schema freeze.
+
+Cutover checklist for an existing environment:
+
+1. Take a database backup (`pg_dump`) before deploying the new image.
+2. Set `PAYMENT_PROVIDER` explicitly (`simulated` for CI/E2E, `stripe` only
+   with test-mode keys). Startup now fails when the value is missing or
+   unknown. Startup also fails for live Stripe keys.
+3. For Stripe, set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and
+   `STRIPE_WEBHOOK_SECRET` from the Stripe test-mode dashboard. Configure the
+   webhook endpoint as `https://<host>/api/stripe/webhook`.
+4. Deploy and confirm the Flyway history table contains `V1` and `V2`, and
+   that `/actuator/health` is up.
+5. Users whose only card was stored by the retired PAN-based simulator must
+   re-add a payment method through the new secure setup screen. Legacy rows
+   remain visible to operators but are ignored by the new adapters.
+
+After the migration has been verified in every environment, a follow-up change
+can set `SPRING_JPA_HIBERNATE_DDL_AUTO=validate` and remove `ddl-auto=update`
+from the production Compose file. Do not switch to `validate` in the same
+release that first applies the migrations; verify the generated schema first.
+
+Schema changes are coupled to the image rollout. Roll back the image if an
+application regression is found, but do not drop the new tables during a
+rollback: they are additive and harmless to the previous image.
 
 ## Security notes
 

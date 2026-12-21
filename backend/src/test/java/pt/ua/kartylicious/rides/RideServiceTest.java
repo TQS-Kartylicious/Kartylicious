@@ -3,6 +3,7 @@ package pt.ua.kartylicious.rides;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -17,6 +18,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +31,7 @@ import pt.ua.kartylicious.bookings.Booking;
 import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.ReservationLifecycleService;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentPort.AuthorizationResult;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
@@ -36,6 +39,17 @@ import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.TelemetrySnapshot;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
+import pt.ua.kartylicious.payments.AuthorizationStatus;
+import pt.ua.kartylicious.payments.DepositAuthorizationService;
+import pt.ua.kartylicious.payments.PaymentAttemptService;
+import pt.ua.kartylicious.payments.PaymentAttemptState;
+import pt.ua.kartylicious.payments.PaymentAttemptType;
+import pt.ua.kartylicious.payments.PaymentTransactionRunner;
+import pt.ua.kartylicious.payments.SettlementService;
+import pt.ua.kartylicious.payments.SettlementStatus;
+import pt.ua.kartylicious.payments.persistence.AuthorizationEntity;
+import pt.ua.kartylicious.payments.persistence.PaymentAttemptEntity;
+import pt.ua.kartylicious.payments.persistence.SettlementEntity;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -49,6 +63,7 @@ class RideServiceTest {
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID RIDE_ID = UUID.randomUUID();
   private static final UUID AUTHORIZATION_ID = UUID.randomUUID();
+  private static final String KEY = "idem-ride-key";
   private static final Instant NOW = Instant.parse("2099-01-01T10:00:00Z");
 
   @Mock private HubRepository hubRepository;
@@ -57,9 +72,14 @@ class RideServiceTest {
   @Mock private UserAccountRepository userAccountRepository;
   @Mock private PaymentPort paymentPort;
   @Mock private TelemetryPort telemetryPort;
+  @Mock private PaymentAttemptService attempts;
+  @Mock private DepositAuthorizationService deposits;
+  @Mock private SettlementService settlements;
+  @Mock private PaymentTransactionRunner transactions;
 
   private RideService rideService;
   private MunicipalRulesProperties municipalRules;
+  private PaymentAttemptEntity attempt;
 
   @BeforeEach
   void setUp() {
@@ -78,7 +98,59 @@ class RideServiceTest {
             paymentPort,
             telemetryPort,
             municipalRules,
+            attempts,
+            deposits,
+            settlements,
+            transactions,
             Clock.fixed(NOW, ZoneOffset.UTC));
+
+    attempt =
+        new PaymentAttemptEntity(
+            UUID.randomUUID(),
+            USER_ID,
+            KEY,
+            "payload-hash",
+            PaymentAttemptType.IMMEDIATE_RIDE,
+            HUB_ID,
+            KART_ID,
+            NOW);
+
+    lenient().when(transactions.write(any()))
+        .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
+    lenient().doAnswer(invocation -> {
+      ((Runnable) invocation.getArgument(0)).run();
+      return null;
+    }).when(transactions).writeVoid(any());
+    lenient().when(attempts.findByKey(any(), any())).thenReturn(Optional.empty());
+    lenient().when(attempts.createOrResume(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(attempt);
+    lenient().when(attempts.attachRide(any(), any())).thenAnswer(invocation -> {
+      attempt.attachRide(invocation.getArgument(1), NOW);
+      return attempt;
+    });
+    lenient().when(attempts.attachBooking(any(), any())).thenAnswer(invocation -> {
+      attempt.attachBooking(invocation.getArgument(1), NOW);
+      return attempt;
+    });
+    lenient().when(attempts.lock(any())).thenReturn(attempt);
+    lenient().when(attempts.remember(any(), any())).thenReturn(attempt);
+    lenient().when(attempts.markReservedAuthorization(any(), any())).thenAnswer(invocation -> {
+      if (attempt.getState() == PaymentAttemptState.CREATED) {
+        attempt.transitionTo(PaymentAttemptState.AUTHORIZATION_PENDING, NOW);
+      }
+      if (attempt.getState() == PaymentAttemptState.AUTHORIZATION_PENDING) {
+        attempt.transitionTo(PaymentAttemptState.AUTHORIZED, NOW);
+      }
+      attempt.attachAuthorization(invocation.getArgument(1), NOW);
+      return attempt;
+    });
+    lenient().when(deposits.authorize(any())).thenAnswer(invocation -> authorizedDeposit());
+    lenient().doNothing().when(deposits).release(any(), any());
+    lenient().when(deposits.authorizationForBooking(any())).thenReturn(Optional.empty());
+    lenient().when(settlements.settle(any(), any(), any(), anyLong()))
+        .thenAnswer(invocation -> settlement(
+            ((Number) invocation.getArgument(3)).longValue(), true));
+
     lenient()
         .when(userAccountRepository.lockById(USER_ID))
         .thenReturn(
@@ -90,18 +162,16 @@ class RideServiceTest {
         .when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of());
     lenient()
-        .when(hubRepository.startKart(HUB_ID, KART_ID, KartStatus.AVAILABLE))
-        .thenReturn(true);
+        .when(hubRepository.reserveKart(HUB_ID, KART_ID))
+        .thenReturn(pt.ua.kartylicious.hubs.KartReservationResult.RESERVED);
     lenient()
         .when(hubRepository.startKart(HUB_ID, KART_ID, KartStatus.RESERVED))
         .thenReturn(true);
-    lenient().when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
-    lenient().when(paymentPort.hasAuthorizedDeposit(any(), any())).thenReturn(true);
   }
 
   @Test
   @Requirement("KARTY-38")
-  void endsOwnedRideAtAuthorizedHubAndChargesFinalFareAtTwentyPercentBattery() {
+  void endsOwnedRideAtAuthorizedHubAndSettlesTheFareAtTwentyPercentBattery() {
     givenActiveRide(NOW.minusSeconds(600));
     givenReturnConditions(20, false, true, 2, List.of());
 
@@ -111,10 +181,11 @@ class RideServiceTest {
     assertThat(response.status()).isEqualTo(RideStatus.COMPLETED.name());
     assertThat(response.kartStatus()).isEqualTo(KartStatus.AVAILABLE.name());
     assertThat(response.finalCharge()).isEqualByComparingTo("7.00");
+    assertThat(response.paymentStatus()).isEqualTo("SETTLED");
+    assertThat(response.settled()).isTrue();
     assertThat(response.endedAt()).isEqualTo(NOW);
     verify(telemetryPort).lockVehicle(KART_ID);
-    verify(paymentPort)
-        .captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("7.00"));
+    verify(settlements).settle(RIDE_ID, USER_ID, RIDE_ID, 700L);
     verify(hubRepository)
         .parkKartAtHub(DESTINATION_HUB_ID, KART_ID, KartStatus.AVAILABLE);
 
@@ -148,8 +219,7 @@ class RideServiceTest {
         rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
 
     assertThat(response.finalCharge()).isEqualByComparingTo("35.50");
-    verify(paymentPort)
-        .captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("35.50"));
+    verify(settlements).settle(RIDE_ID, USER_ID, RIDE_ID, 3550L);
   }
 
   @Requirement("KARTY-43")
@@ -163,7 +233,8 @@ class RideServiceTest {
 
     assertThat(completion.fare().overtimeFee()).isEqualByComparingTo(overtimeFee);
     assertThat(completion.finalCharge()).isEqualByComparingTo(completion.fare().total());
-    verify(paymentPort).captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, completion.finalCharge());
+    verify(settlements)
+        .settle(RIDE_ID, USER_ID, RIDE_ID, PaymentPort.toMinorUnits(completion.finalCharge()));
   }
 
   @Requirement("KARTY-43")
@@ -180,23 +251,37 @@ class RideServiceTest {
 
     assertThat(completion.fare().overtimeFee()).isEqualByComparingTo(overtimeFee);
     assertThat(completion.finalCharge()).isEqualByComparingTo(completion.fare().total());
-    verify(paymentPort)
-        .captureFinalCharge(USER_ID, AUTHORIZATION_ID, RIDE_ID, completion.finalCharge());
+    verify(settlements)
+        .settle(
+            RIDE_ID,
+            USER_ID,
+            AUTHORIZATION_ID,
+            PaymentPort.toMinorUnits(completion.finalCharge()));
   }
 
   @Requirement("KARTY-43")
   @Test
-  void missingReservationPreventsFinalCharge() {
-    givenActiveRide(NOW.minusSeconds(600), AUTHORIZATION_ID);
+  void missingReservationAuthorizationStillCompletesThePhysicalReturn() {
+    givenActiveRide(NOW.minusSeconds(600), null);
     givenReturnConditions(80, false, true, 2, List.of());
+    when(settlements.settle(any(), any(), any(), anyLong()))
+        .thenReturn(new SettlementService.SettlementOutcome(
+            failedSettlement(RIDE_ID, 0L, SettlementStatus.FAILED),
+            false,
+            "Payment pending: no authorization was found.",
+            null));
 
-    assertThatThrownBy(() -> rideService.end(
-        RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
-        .isInstanceOf(RideCompletionException.class);
+    var response =
+        rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
 
-    verify(telemetryPort, never()).lockVehicle(any());
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
-    verify(rideRepository, never()).save(any());
+    assertThat(response.status()).isEqualTo(RideStatus.COMPLETED.name());
+    assertThat(response.finalCharge()).isEqualByComparingTo("0.00");
+    assertThat(response.settled()).isFalse();
+    assertThat(response.paymentStatus()).isEqualTo("FAILED");
+    assertThat(response.message()).isEqualTo("Payment pending: no authorization was found.");
+    verify(settlements).settle(RIDE_ID, USER_ID, null, 0L);
+    verify(telemetryPort).lockVehicle(KART_ID);
+    verify(hubRepository).parkKartAtHub(DESTINATION_HUB_ID, KART_ID, KartStatus.AVAILABLE);
   }
 
   @Requirement("KARTY-41")
@@ -212,7 +297,7 @@ class RideServiceTest {
     var response = rideService.activeRide(USER_ID).orElseThrow();
 
     assertThat(response.estimatedCharge()).isEqualByComparingTo("10.00");
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
   }
 
   @Requirement("KARTY-43")
@@ -230,7 +315,7 @@ class RideServiceTest {
         .isEqualTo(new RideFare(new BigDecimal("0.00"), new BigDecimal("0.01"),
             new BigDecimal("0.01")));
     assertThat(completion.finalCharge()).isEqualByComparingTo("0.02");
-    verify(paymentPort).captureFinalCharge(USER_ID, RIDE_ID, RIDE_ID, new BigDecimal("0.02"));
+    verify(settlements).settle(RIDE_ID, USER_ID, RIDE_ID, 2L);
   }
 
   @Test
@@ -249,7 +334,7 @@ class RideServiceTest {
         .isInstanceOf(UnauthorizedHubException.class)
         .hasMessage("Park at an authorized hub");
 
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
     verify(rideRepository, never()).save(any());
   }
 
@@ -277,7 +362,7 @@ class RideServiceTest {
         .hasMessage("Park at an authorized hub");
 
     verify(telemetryPort, never()).lockVehicle(any());
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
   }
 
   @Test
@@ -296,7 +381,7 @@ class RideServiceTest {
         .hasMessage("The hub is full");
 
     verify(telemetryPort, never()).lockVehicle(any());
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
   }
 
   @Test
@@ -311,7 +396,7 @@ class RideServiceTest {
         .isInstanceOf(RideAccessDeniedException.class);
 
     verify(hubRepository, never()).lockHub(any());
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
   }
 
   @Test
@@ -327,24 +412,30 @@ class RideServiceTest {
                     RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
         .isInstanceOf(RideAlreadyCompletedException.class);
 
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
   }
 
   @Test
   @Requirement("KARTY-38")
-  void paymentFailureLeavesRideAndKartStateUnchanged() {
+  void paymentFailureDoesNotBlockThePhysicalReturn() {
     givenActiveRide(NOW.minusSeconds(600));
     givenReturnConditions(80, false, true, 2, List.of());
-    when(paymentPort.captureFinalCharge(any(), any(), any(), any())).thenReturn(false);
+    when(settlements.settle(any(), any(), any(), anyLong()))
+        .thenReturn(new SettlementService.SettlementOutcome(
+            failedSettlement(RIDE_ID, 700L, SettlementStatus.PENDING),
+            false,
+            "Ride completed. The remaining fare is still pending.",
+            null));
 
-    assertThatThrownBy(
-            () ->
-                rideService.end(
-                    RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
-        .isInstanceOf(FinalPaymentException.class);
+    var response =
+        rideService.end(RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID);
 
-    verify(hubRepository, never()).parkKartAtHub(any(), any(), any());
-    verify(rideRepository, never()).save(any());
+    assertThat(response.status()).isEqualTo(RideStatus.COMPLETED.name());
+    assertThat(response.settled()).isFalse();
+    assertThat(response.paymentStatus()).isEqualTo("PENDING");
+    assertThat(response.message()).isEqualTo("Ride completed. The remaining fare is still pending.");
+    verify(hubRepository).parkKartAtHub(DESTINATION_HUB_ID, KART_ID, KartStatus.AVAILABLE);
+    verify(rideRepository).save(any(Ride.class));
   }
 
   @Test
@@ -360,38 +451,7 @@ class RideServiceTest {
                     RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
         .isInstanceOf(VehicleLockException.class);
 
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
-    verify(hubRepository, never()).parkKartAtHub(any(), any(), any());
-    verify(rideRepository, never()).save(any());
-  }
-
-  @Test
-  @Requirement("KARTY-38")
-  void missingLegacyPaymentAuthorizationFailsWithoutCharging() {
-    when(rideRepository.lockById(RIDE_ID))
-        .thenReturn(
-            Optional.of(
-                new Ride(
-                    RIDE_ID,
-                    USER_ID,
-                    HUB_ID,
-                    KART_ID,
-                    NOW.minusSeconds(600),
-                    null,
-                    null,
-                    null,
-                    null,
-                    RideStatus.ACTIVE)));
-    givenReturnConditions(80, false, true, 2, List.of());
-
-    assertThatThrownBy(
-            () ->
-                rideService.end(
-                    RIDE_ID, new RideCompletionRequest(DESTINATION_HUB_ID), USER_ID))
-        .isInstanceOf(FinalPaymentException.class);
-
-    verify(telemetryPort, never()).lockVehicle(any());
-    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
+    verify(settlements, never()).settle(any(), any(), any(), anyLong());
     verify(hubRepository, never()).parkKartAtHub(any(), any(), any());
     verify(rideRepository, never()).save(any());
   }
@@ -446,14 +506,16 @@ class RideServiceTest {
     when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
 
-    var response = rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
+    var response = rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY);
 
     assertThat(response.status()).isEqualTo(RideStatus.ACTIVE.name());
     assertThat(response.message()).isEqualTo("Ride started.");
     assertThat(response.startedAt()).isNotNull();
-    verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.AVAILABLE);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(hubRepository).reserveKart(HUB_ID, KART_ID);
+    verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.RESERVED);
+    verify(deposits).authorize(attempt.getId());
     verify(rideRepository).save(any(Ride.class));
+    verify(telemetryPort).rideStarted(KART_ID);
   }
 
   @Test
@@ -463,12 +525,15 @@ class RideServiceTest {
     var booking = activeBooking(USER_ID);
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of(booking));
+    var authorization = reservedAuthorization(booking.id(), AuthorizationStatus.AUTHORIZED,
+        NOW.plusSeconds(3600));
+    when(deposits.authorizationForBooking(booking.id())).thenReturn(Optional.of(authorization));
 
-    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
+    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY);
 
     verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.RESERVED);
-    verify(reservationLifecycleService).complete(booking);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(reservationLifecycleService).completeById(booking.id());
+    verify(deposits, never()).authorize(any());
     var savedRide = ArgumentCaptor.forClass(Ride.class);
     verify(rideRepository).save(savedRide.capture());
     assertThat(savedRide.getValue().paymentAuthorizationId()).isEqualTo(booking.id());
@@ -489,11 +554,14 @@ class RideServiceTest {
             BookingStatus.ACTIVE);
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of(booking));
+    when(deposits.authorizationForBooking(booking.id()))
+        .thenReturn(Optional.of(reservedAuthorization(
+            booking.id(), AuthorizationStatus.AUTHORIZED, NOW.plusSeconds(3600))));
 
-    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
+    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY);
 
     verify(hubRepository).startKart(HUB_ID, KART_ID, KartStatus.RESERVED);
-    verify(reservationLifecycleService).complete(booking);
+    verify(reservationLifecycleService).completeById(booking.id());
   }
 
   @Test
@@ -503,7 +571,7 @@ class RideServiceTest {
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of(activeBooking(UUID.randomUUID())));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(RideKartUnavailableException.class);
     verify(hubRepository, never()).startKart(any(), any(), any());
   }
@@ -513,7 +581,7 @@ class RideServiceTest {
   void rejectsNineteenPercentAndFlagsTheKartAsLowBattery() {
     givenKart(new Kart(KART_ID, "Kart 1", 19, KartStatus.AVAILABLE, true, false));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(LowBatteryException.class)
         .hasMessage("Kart has low battery.");
     verify(hubRepository).markKartLowBattery(HUB_ID, KART_ID);
@@ -526,7 +594,7 @@ class RideServiceTest {
     when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 20, KartStatus.AVAILABLE, true, false));
 
-    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID);
+    rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY);
 
     verify(rideRepository).save(any(Ride.class));
   }
@@ -542,10 +610,10 @@ class RideServiceTest {
                     USER_ID,
                     HUB_ID,
                     "kart-0",
-                    java.time.Instant.now(),
+                    NOW,
                     RideStatus.ACTIVE)));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(ActiveRideException.class)
         .hasMessage("Only one active trip is allowed per user.");
     verify(hubRepository, never()).startKart(any(), any(), any());
@@ -565,7 +633,7 @@ class RideServiceTest {
                     UserRole.END_USER,
                     false)));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(RideValidationException.class)
         .hasMessage("User account is inactive.");
 
@@ -588,7 +656,7 @@ class RideServiceTest {
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of(futureBooking));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(RideKartUnavailableException.class);
 
     verify(hubRepository, never()).startKart(any(), any(), any());
@@ -596,14 +664,40 @@ class RideServiceTest {
 
   @Test
   @Requirement({"KARTY-37", "KARTY-43"})
-  void rejectsAnImmediateRideWhenDepositAuthorizationFails() {
+  void rejectsAnImmediateRideWhenDepositAuthorizationIsDeclined() {
     when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
+    when(deposits.authorize(any()))
+        .thenReturn(new DepositAuthorizationService.DepositOutcome(
+            authorization(AuthorizationStatus.FAILED),
+            AuthorizationResult.declined(null, "declined")));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(RideDepositAuthorizationException.class)
-        .hasMessage("Update your payment method");
+        .hasMessage("The security deposit could not be authorized.");
+
+    verify(rideRepository, never()).save(any());
+  }
+
+  @Test
+  @Requirement({"KARTY-37", "KARTY-43"})
+  void rejectsAnImmediateRideWhenDepositAuthorizationNeedsCustomerAction() {
+    when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
+    when(deposits.authorize(any()))
+        .thenReturn(new DepositAuthorizationService.DepositOutcome(
+            authorization(AuthorizationStatus.REQUIRES_ACTION),
+            AuthorizationResult.requiresAction("sim_pi_1", "requires_action", "secret")));
+
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
+        .isInstanceOfSatisfying(
+            RideDepositAuthorizationException.class,
+            exception -> {
+              assertThat(exception)
+                  .hasMessage("Payment authentication is required before the ride can start.");
+              assertThat(exception.requiresCustomerAction()).isTrue();
+              assertThat(exception.clientSecret()).isEqualTo("secret");
+            });
 
     verify(rideRepository, never()).save(any());
   }
@@ -614,12 +708,13 @@ class RideServiceTest {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(false);
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(RideDepositAuthorizationException.class)
         .hasMessage("Add a payment method first.");
 
+    verify(hubRepository, never()).reserveKart(any(), any());
     verify(hubRepository, never()).startKart(any(), any(), any());
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(deposits, never()).authorize(any());
     verify(rideRepository, never()).save(any());
   }
 
@@ -638,15 +733,69 @@ class RideServiceTest {
     when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
         .thenReturn(List.of(booking));
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+    var authorization =
+        reservedAuthorization(booking.id(), AuthorizationStatus.AUTHORIZED, NOW.plusSeconds(3600));
+    when(deposits.authorizationForBooking(booking.id())).thenReturn(Optional.of(authorization));
 
     var response =
-        rideService.start(new RideRequest(HUB_ID, KART_ID, AUTHORIZATION_ID), USER_ID);
+        rideService.start(new RideRequest(HUB_ID, KART_ID, AUTHORIZATION_ID), USER_ID, KEY);
 
     assertThat(response.status()).isEqualTo(RideStatus.ACTIVE.name());
-    verify(paymentPort).hasAuthorizedDeposit(USER_ID, AUTHORIZATION_ID);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(deposits).authorizationForBooking(booking.id());
+    verify(deposits, never()).authorize(any());
     verify(paymentPort, never()).hasPaymentMethod(USER_ID);
     verify(rideRepository).save(any(Ride.class));
+  }
+
+  @Test
+  @Requirement("KARTY-37")
+  void rejectsReservedRideWhenTheReservationAuthorizationIsMissing() {
+    var booking = activeBooking(USER_ID);
+    when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
+        .thenReturn(List.of(booking));
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+    when(deposits.authorizationForBooking(booking.id())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> rideService.start(
+        new RideRequest(HUB_ID, KART_ID, booking.id()), USER_ID, KEY))
+        .isInstanceOf(RideDepositAuthorizationException.class)
+        .hasMessage("This reservation's deposit authorization needs renewal before the ride can start.");
+
+    verify(attempts).remember(
+        attempt.getId(),
+        "Reservation authorization is unavailable or expired; renewal is required.");
+    verify(rideRepository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-37")
+  void rejectsReservedRideWhenTheReservationAuthorizationExpired() {
+    var booking = activeBooking(USER_ID);
+    when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID))
+        .thenReturn(List.of(booking));
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+    when(deposits.authorizationForBooking(booking.id()))
+        .thenReturn(Optional.of(reservedAuthorization(
+            booking.id(), AuthorizationStatus.AUTHORIZED, NOW.minusSeconds(1))));
+
+    assertThatThrownBy(() -> rideService.start(
+        new RideRequest(HUB_ID, KART_ID, booking.id()), USER_ID, KEY))
+        .isInstanceOf(RideDepositAuthorizationException.class)
+        .hasMessage("This reservation's deposit authorization needs renewal before the ride can start.");
+
+    verify(rideRepository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-37")
+  void rejectsAStartWithoutAnIdempotencyKey() {
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
+
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, " "))
+        .isInstanceOf(RideValidationException.class)
+        .hasMessage("An Idempotency-Key header is required.");
+
+    verify(rideRepository, never()).save(any());
   }
 
   @Test
@@ -658,14 +807,87 @@ class RideServiceTest {
         .when(rideRepository)
         .save(any(Ride.class));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID))
+    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
         .isInstanceOf(IllegalStateException.class);
 
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    var capture = ArgumentCaptor.forClass(UUID.class);
+    verify(deposits).release(any(), capture.capture());
+    assertThat(capture.getValue()).isNotNull();
+  }
+
+  private DepositAuthorizationService.DepositOutcome authorizedDeposit() {
+    if (attempt.getState() == PaymentAttemptState.CREATED) {
+      attempt.transitionTo(PaymentAttemptState.AUTHORIZATION_PENDING, NOW);
+    }
+    if (attempt.getState() == PaymentAttemptState.AUTHORIZATION_PENDING) {
+      attempt.transitionTo(PaymentAttemptState.AUTHORIZED, NOW);
+    }
+    var authorization = authorization(AuthorizationStatus.AUTHORIZED);
+    attempt.attachAuthorization(authorization.getId(), NOW);
+    return new DepositAuthorizationService.DepositOutcome(
+        authorization,
+        AuthorizationResult.authorized("sim_pi_1", "requires_capture", NOW.plusSeconds(3600)));
+  }
+
+  private AuthorizationEntity authorization(AuthorizationStatus status) {
+    return new AuthorizationEntity(
+        UUID.randomUUID(),
+        attempt.getId(),
+        USER_ID,
+        attempt.getBookingId(),
+        null,
+        1,
+        2000,
+        "eur",
+        "simulated",
+        "sim_pi_1",
+        "requires_capture",
+        status,
+        NOW.plusSeconds(7 * 24 * 3600),
+        NOW);
+  }
+
+  private AuthorizationEntity reservedAuthorization(
+      UUID bookingId, AuthorizationStatus status, Instant captureBefore) {
+    return new AuthorizationEntity(
+        UUID.randomUUID(),
+        attempt.getId(),
+        USER_ID,
+        bookingId,
+        null,
+        1,
+        2000,
+        "eur",
+        "simulated",
+        "sim_pi_reserved",
+        "requires_capture",
+        status,
+        captureBefore,
+        NOW);
+  }
+
+  private SettlementService.SettlementOutcome settlement(long fareMinor, boolean settled) {
+    var settlement =
+        new SettlementEntity(RIDE_ID, USER_ID, AUTHORIZATION_ID, fareMinor, "eur", NOW);
+    if (settled) {
+      settlement.recordDepositCapture(fareMinor, "succeeded", NOW);
+      settlement.recordReleased(0, java.time.Instant.now());
+    }
+    return new SettlementService.SettlementOutcome(
+        settlement, settled, settled ? "Payment settled." : "Payment pending.", null);
+  }
+
+  private SettlementEntity failedSettlement(
+      UUID rideId, long fareMinor, SettlementStatus status) {
+    var settlement =
+        new SettlementEntity(rideId, USER_ID, AUTHORIZATION_ID, fareMinor, "eur", NOW);
+    settlement.recordFailure(status, "declined", NOW);
+    return settlement;
   }
 
   private void givenKart(Kart kart) {
-    when(hubRepository.findById(HUB_ID))
+    lenient()
+        .when(hubRepository.findById(HUB_ID))
         .thenReturn(
             Optional.of(new Hub(HUB_ID, "Central Hub", "Main Street", 10, List.of(kart))));
   }
@@ -736,9 +958,6 @@ class RideServiceTest {
                 new TelemetrySnapshot(
                     KART_ID, DESTINATION_HUB_ID, batteryLevel, criticalFault, NOW)));
     lenient().when(telemetryPort.lockVehicle(KART_ID)).thenReturn(true);
-    lenient()
-        .when(paymentPort.captureFinalCharge(any(), any(), any(), any()))
-        .thenReturn(true);
     lenient().when(hubRepository.parkKartAtHub(any(), any(), any())).thenReturn(true);
   }
 

@@ -7,26 +7,28 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.port.HubRepository;
+import pt.ua.kartylicious.payments.DepositAuthorizationService;
 
 @Service
 public class ReservationLifecycleService {
 
   private final BookingRepository bookingRepository;
   private final HubRepository hubRepository;
-  private final PaymentPort paymentPort;
+  private final DepositAuthorizationService deposits;
   private final Clock clock;
 
   public ReservationLifecycleService(
       BookingRepository bookingRepository,
       HubRepository hubRepository,
-      PaymentPort paymentPort,
+      DepositAuthorizationService deposits,
       Clock clock) {
     this.bookingRepository = bookingRepository;
     this.hubRepository = hubRepository;
-    this.paymentPort = paymentPort;
+    this.deposits = deposits;
     this.clock = clock;
   }
 
@@ -54,6 +56,13 @@ public class ReservationLifecycleService {
 
   public void complete(Booking booking) {
     bookingRepository.save(withStatus(booking, BookingStatus.COMPLETED));
+  }
+
+  @Transactional
+  public void completeById(UUID bookingId) {
+    bookingRepository
+        .findById(bookingId)
+        .ifPresent(booking -> bookingRepository.save(withStatus(booking, BookingStatus.COMPLETED)));
   }
 
   @Transactional(readOnly = true)
@@ -98,7 +107,7 @@ public class ReservationLifecycleService {
     hubRepository.reconcileReservedKart(
         current.kartId(),
         bookingRepository.hasOtherUnexpiredReservation(current.kartId(), bookingId, now));
-    paymentPort.releaseSecurityDeposit(current.userId(), current.id());
+    releaseAfterCommit(current.id());
     return cancelled;
   }
 
@@ -120,12 +129,27 @@ public class ReservationLifecycleService {
     endedBookings.forEach(
         booking -> {
           bookingRepository.save(withStatus(booking, BookingStatus.EXPIRED));
-          paymentPort.releaseSecurityDeposit(booking.userId(), booking.id());
+          releaseAfterCommit(booking.id());
         });
 
     if (!endedBookings.isEmpty()) {
       hubRepository.reconcileReservedKart(
           kartId, bookingRepository.hasUnexpiredReservation(kartId, now));
+    }
+  }
+
+  /** Provider cancellation runs after the booking transaction commits, outside any transaction. */
+  private void releaseAfterCommit(UUID bookingId) {
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              deposits.releaseForBooking(bookingId);
+            }
+          });
+    } else {
+      deposits.releaseForBooking(bookingId);
     }
   }
 

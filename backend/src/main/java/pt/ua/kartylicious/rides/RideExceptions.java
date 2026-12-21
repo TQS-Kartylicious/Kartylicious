@@ -31,16 +31,38 @@ class ActiveRideException extends RideException {
 }
 
 class RideDepositAuthorizationException extends RideException {
+  private final boolean requiresCustomerAction;
+  private final String clientSecret;
+
   RideDepositAuthorizationException() {
     this("Security deposit authorization failed.");
   }
 
   RideDepositAuthorizationException(boolean immediateRide) {
-    super(immediateRide ? "Update your payment method" : "Security deposit authorization failed.");
+    this(immediateRide ? "Update your payment method" : "Security deposit authorization failed.");
   }
 
   RideDepositAuthorizationException(String message) {
+    this(message, false);
+  }
+
+  RideDepositAuthorizationException(String message, boolean requiresCustomerAction) {
+    this(message, requiresCustomerAction, null);
+  }
+
+  RideDepositAuthorizationException(
+      String message, boolean requiresCustomerAction, String clientSecret) {
     super(message);
+    this.requiresCustomerAction = requiresCustomerAction;
+    this.clientSecret = clientSecret;
+  }
+
+  boolean requiresCustomerAction() {
+    return requiresCustomerAction;
+  }
+
+  String clientSecret() {
+    return clientSecret;
   }
 }
 

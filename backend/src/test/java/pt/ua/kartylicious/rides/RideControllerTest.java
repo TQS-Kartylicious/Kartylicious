@@ -58,7 +58,7 @@ class RideControllerTest {
   @Requirement("KARTY-37")
   void endUserCanStartAnAvailableRide() throws Exception {
     var startedAt = Instant.parse("2099-01-01T10:00:00Z");
-    when(rideService.start(any(RideRequest.class), eq(USER_ID)))
+    when(rideService.start(any(RideRequest.class), eq(USER_ID), any()))
         .thenReturn(
             new RideResponse(
                 RIDE_ID, "hub-1", "kart-1", startedAt, "ACTIVE", "Ride started."));
@@ -76,13 +76,13 @@ class RideControllerTest {
         .andExpect(jsonPath("$.status").value("ACTIVE"))
         .andExpect(jsonPath("$.message").value("Ride started."));
 
-    verify(rideService).start(new RideRequest("hub-1", "kart-1"), USER_ID);
+    verify(rideService).start(new RideRequest("hub-1", "kart-1"), USER_ID, null);
   }
 
   @Test
   @Requirement("KARTY-37")
   void endUserCanStartTheirReservedRide() throws Exception {
-    when(rideService.start(any(RideRequest.class), eq(USER_ID)))
+    when(rideService.start(any(RideRequest.class), eq(USER_ID), any()))
         .thenReturn(
             new RideResponse(
                 RIDE_ID,
@@ -106,7 +106,7 @@ class RideControllerTest {
   @Test
   @Requirement("KARTY-37")
   void returnsLowBatteryMessageWhenRideCannotStart() throws Exception {
-    when(rideService.start(any(RideRequest.class), eq(USER_ID)))
+    when(rideService.start(any(RideRequest.class), eq(USER_ID), any()))
         .thenThrow(new LowBatteryException());
 
     mockMvc
@@ -122,7 +122,7 @@ class RideControllerTest {
   @Test
   @Requirement("KARTY-37")
   void returnsActiveTripMessageWhenUserStartsASecondRide() throws Exception {
-    when(rideService.start(any(RideRequest.class), eq(USER_ID)))
+    when(rideService.start(any(RideRequest.class), eq(USER_ID), any()))
         .thenThrow(new ActiveRideException());
 
     mockMvc

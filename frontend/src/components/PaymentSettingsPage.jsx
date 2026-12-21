@@ -1,19 +1,46 @@
-import { useEffect, useState } from 'react'
-import { getPaymentMethod, savePaymentMethod } from '../api/paymentMethodsApi.js'
+import { useEffect, useRef, useState } from 'react'
+import {
+  confirmPaymentMethodSetup,
+  createPaymentMethodSetup,
+  getPaymentMethod,
+} from '../api/paymentMethodsApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 import Brand from './Brand.jsx'
+
+let stripeLoader
+
+function loadStripe(publishableKey) {
+  if (!publishableKey) {
+    return Promise.reject(new Error('Stripe is not configured for this environment.'))
+  }
+  if (window.Stripe) return Promise.resolve(window.Stripe(publishableKey))
+  if (!stripeLoader) {
+    stripeLoader = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = 'https://js.stripe.com/v3/'
+      script.async = true
+      script.onload = () => resolve(window.Stripe(publishableKey))
+      script.onerror = () => reject(new Error('Stripe.js could not be loaded.'))
+      document.head.appendChild(script)
+    })
+  }
+  return stripeLoader
+}
 
 function PaymentSettingsPage() {
   const { token } = useAuth()
   const [paymentMethod, setPaymentMethod] = useState(null)
-  const [cardNumber, setCardNumber] = useState('')
-  const [expirationMonth, setExpirationMonth] = useState('')
-  const [expirationYear, setExpirationYear] = useState('')
-  const [cvv, setCvv] = useState('')
+  const [setupSession, setSetupSession] = useState(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(true)
+  const [isStarting, setIsStarting] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [stripeReady, setStripeReady] = useState(false)
+
+  const cardMountRef = useRef(null)
+  const stripeRef = useRef(null)
+  const cardElementRef = useRef(null)
 
   useEffect(() => {
     let active = true
@@ -35,30 +62,83 @@ function PaymentSettingsPage() {
     }
   }, [token])
 
-  async function submitPaymentMethod(event) {
-    event.preventDefault()
+  useEffect(() => {
+    if (!setupSession || setupSession.provider !== 'stripe') return undefined
+    let active = true
+    setStripeReady(false)
+    loadStripe(setupSession.publishableKey)
+      .then((stripe) => {
+        if (!active || !cardMountRef.current) return
+        const elements = stripe.elements()
+        const card = elements.create('card', { hidePostalCode: true })
+        card.mount(cardMountRef.current)
+        stripeRef.current = stripe
+        cardElementRef.current = card
+        setStripeReady(true)
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message)
+      })
+
+    return () => {
+      active = false
+      cardElementRef.current?.destroy()
+      cardElementRef.current = null
+      stripeRef.current = null
+    }
+  }, [setupSession])
+
+  async function beginSetup() {
+    setIsStarting(true)
+    setMessage('')
+    setError('')
+    try {
+      const session = await createPaymentMethodSetup(token)
+      setSetupSession(session)
+    } catch (setupError) {
+      setError(setupError.message)
+    } finally {
+      setIsStarting(false)
+    }
+  }
+
+  function cancelSetup() {
+    setSetupSession(null)
+    setStripeReady(false)
+    setError('')
+  }
+
+  async function confirmSetup() {
+    if (!setupSession) return
     setIsSaving(true)
     setMessage('')
     setError('')
     try {
-      const saved = await savePaymentMethod({
-        cardNumber,
-        expirationMonth: Number(expirationMonth),
-        expirationYear: Number(expirationYear),
-        cvv,
-      }, token)
+      let setupIntentId = setupSession.setupIntentId
+      if (setupSession.provider === 'stripe') {
+        if (!stripeRef.current || !cardElementRef.current) {
+          throw new Error('The card form is still loading.')
+        }
+        const result = await stripeRef.current.confirmCardSetup(
+          setupSession.clientSecret,
+          { payment_method: { card: cardElementRef.current } },
+        )
+        if (result.error) throw new Error(result.error.message)
+        setupIntentId = result.setupIntent.id
+      }
+      const saved = await confirmPaymentMethodSetup(setupIntentId, token)
       setPaymentMethod(saved)
       setMessage(saved.message)
+      setSetupSession(null)
+      setStripeReady(false)
     } catch (saveError) {
       setError(saveError.message)
     } finally {
-      setCardNumber('')
-      setExpirationMonth('')
-      setExpirationYear('')
-      setCvv('')
       setIsSaving(false)
     }
   }
+
+  const isStripe = setupSession?.provider === 'stripe'
 
   return (
     <div className="page-shell dashboard-shell">
@@ -74,12 +154,14 @@ function PaymentSettingsPage() {
         <div className="dashboard-welcome">
           <p className="eyebrow">YOUR ACCOUNT</p>
           <h1>Payment Settings</h1>
-          <p className="dashboard-copy">Add or update the card associated with your account.</p>
+          <p className="dashboard-copy">
+            Add or update the card used for the 20 € security deposit and ride fares.
+          </p>
         </div>
 
         <section className="payment-settings__card" aria-labelledby="payment-settings-title">
           <div className="payment-settings__heading">
-            <p className="eyebrow">SIMULATED PAYMENT METHOD</p>
+            <p className="eyebrow">SECURE CARD SETUP</p>
             <h2 id="payment-settings-title">
               {paymentMethod ? 'Update your card' : 'Add a card'}
             </h2>
@@ -95,74 +177,67 @@ function PaymentSettingsPage() {
 
           {isLoading ? (
             <p className="payment-settings__status" role="status">Loading payment settings…</p>
-          ) : (
-            <form className="payment-settings__form" onSubmit={submitPaymentMethod}>
-              <label className="payment-settings__field">
-                Card number
-                <input
-                  autoComplete="off"
-                  inputMode="numeric"
-                  maxLength="25"
-                  onChange={(event) => setCardNumber(event.target.value)}
-                  required
-                  value={cardNumber}
-                />
-              </label>
-              <div className="payment-settings__row">
-                <label className="payment-settings__field">
-                  Expiration month
-                  <input
-                    autoComplete="off"
-                    inputMode="numeric"
-                    max="12"
-                    min="1"
-                    onChange={(event) => setExpirationMonth(event.target.value)}
-                    required
-                    type="number"
-                    value={expirationMonth}
-                  />
-                </label>
-                <label className="payment-settings__field">
-                  Expiration year
-                  <input
-                    autoComplete="off"
-                    inputMode="numeric"
-                    max="9999"
-                    min="1000"
-                    onChange={(event) => setExpirationYear(event.target.value)}
-                    required
-                    type="number"
-                    value={expirationYear}
-                  />
-                </label>
-              </div>
-              <label className="payment-settings__field">
-                CVV
-                <input
-                  autoComplete="off"
-                  inputMode="numeric"
-                  maxLength="3"
-                  minLength="3"
-                  onChange={(event) => setCvv(event.target.value)}
-                  pattern="[0-9]{3}"
-                  required
-                  type="password"
-                  value={cvv}
-                />
-              </label>
+          ) : setupSession ? (
+            <div className="payment-settings__form">
+              {isStripe ? (
+                <>
+                  <p className="payment-settings__status" role="status">
+                    Enter your card details below. They are sent directly to Stripe and never reach
+                    the Kartylicious backend.
+                  </p>
+                  <div className="payment-settings__field" ref={cardMountRef} />
+                </>
+              ) : (
+                <p className="payment-settings__status" role="status">
+                  This environment uses the simulated payment provider. No real card details are
+                  collected or stored.
+                </p>
+              )}
 
               {message && <p className="payment-settings__message" role="status">{message}</p>}
               {error && <p className="payment-settings__error" role="alert">{error}</p>}
 
-              <button className="booking-confirm" disabled={isSaving} type="submit">
-                {isSaving ? 'Saving…' : paymentMethod ? 'Update payment method' : 'Save payment method'}
+              <div className="payment-settings__actions">
+                <button
+                  className="booking-confirm"
+                  disabled={isSaving || (isStripe && !stripeReady)}
+                  onClick={confirmSetup}
+                  type="button"
+                >
+                  {isSaving ? 'Saving…' : 'Save payment method'}
+                </button>
+                <button
+                  className="booking-cancel"
+                  disabled={isSaving}
+                  onClick={cancelSetup}
+                  type="button"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="payment-settings__form">
+              {message && <p className="payment-settings__message" role="status">{message}</p>}
+              {error && <p className="payment-settings__error" role="alert">{error}</p>}
+              <button
+                className="booking-confirm"
+                disabled={isStarting}
+                onClick={beginSetup}
+                type="button"
+              >
+                {isStarting
+                  ? 'Preparing…'
+                  : paymentMethod
+                    ? 'Update payment method'
+                    : 'Add payment method'}
               </button>
-            </form>
+            </div>
           )}
 
           <p className="payment-settings__disclosure">
-            This simulator checks card format, checksum, and expiry only. It does
-            not verify card ownership or whether the card can make payments.
+            Card numbers and CVVs are entered only in the payment provider&apos;s secure form. The
+            backend stores only the provider reference, brand, last four digits and expiry.
           </p>
         </section>
 

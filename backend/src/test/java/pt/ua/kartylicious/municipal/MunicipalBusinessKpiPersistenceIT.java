@@ -61,8 +61,13 @@ class MunicipalBusinessKpiPersistenceIT {
 
   @BeforeEach
   void resetKpiState() {
-    jdbc.update("delete from payment_settlements");
-    jdbc.update("delete from payment_authorizations");
+    jdbc.update("delete from stripe_webhook_events");
+    jdbc.update("delete from ride_settlements");
+    jdbc.update("delete from payment_operations");
+    jdbc.update("delete from payment_authorization_generations");
+    jdbc.update("delete from payment_attempts");
+    jdbc.update("delete from payment_instruments");
+    jdbc.update("delete from payment_customers");
     jdbc.update("delete from rides");
     jdbc.update("delete from bookings");
     jdbc.update("delete from maintenance_tickets");

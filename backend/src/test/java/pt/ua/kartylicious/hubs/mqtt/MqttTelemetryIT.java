@@ -175,7 +175,8 @@ class MqttTelemetryIT {
     assertThat(count("fault_reports where kart_id = 'K-101' and user_id is null")).isEqualTo(1);
     assertThat(count("maintenance_tickets where kart_id = 'K-101' "
         + "and priority = 'URGENT' and status = 'Open'")).isEqualTo(1);
-    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+    assertThatThrownBy(() -> bookingService.book(
+        booking("K-101", "central-square"), rider, UUID.randomUUID().toString()))
         .hasMessage("The kart is no longer available.");
     assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
 
@@ -187,7 +188,8 @@ class MqttTelemetryIT {
     assertThat(count("maintenance_tickets where kart_id = 'K-101' "
         + "and priority = 'URGENT'")).isEqualTo(1);
     assertThat(count("fault_reports where kart_id = 'K-101' and user_id is null")).isEqualTo(1);
-    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+    assertThatThrownBy(() -> bookingService.book(
+        booking("K-101", "central-square"), rider, UUID.randomUUID().toString()))
         .hasMessage("The kart is no longer available.");
     assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
   }
@@ -206,7 +208,8 @@ class MqttTelemetryIT {
         + "and status = 'LOW_BATTERY'") == 1);
     assertThat(count("karts where id = 'K-101' and hub_id = 'central-square' "
         + "and telemetry_hub_id = 'riverside-park'")).isEqualTo(1);
-    assertThatThrownBy(() -> bookingService.book(booking("K-101", "central-square"), rider))
+    assertThatThrownBy(() -> bookingService.book(
+        booking("K-101", "central-square"), rider, UUID.randomUUID().toString()))
         .hasMessage("The kart is no longer available.");
     assertThat(count("bookings where kart_id = 'K-101' and status = 'ACTIVE'")).isZero();
   }

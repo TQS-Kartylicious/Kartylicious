@@ -3,8 +3,6 @@ package pt.ua.kartylicious.bookings;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import pt.ua.kartylicious.bookings.port.PaymentCardDetails;
 import pt.ua.kartylicious.bookings.port.PaymentMethodSummary;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 
@@ -16,13 +14,17 @@ public class PaymentMethodService {
     this.paymentPort = paymentPort;
   }
 
-  @Transactional(readOnly = true)
   public Optional<PaymentMethodSummary> find(UUID userId) {
     return paymentPort.findPaymentMethod(userId);
   }
 
-  @Transactional
-  public PaymentMethodSummary save(UUID userId, PaymentCardDetails details) {
-    return paymentPort.savePaymentMethod(userId, details);
+  public PaymentPort.SetupSession createSetupSession(UUID userId) {
+    return paymentPort.createSetupSession(userId);
+  }
+
+  public PaymentMethodSummary confirmSetup(UUID userId, String setupIntentId) {
+    return paymentPort
+        .completeSetup(userId, setupIntentId)
+        .orElseThrow(PaymentMethodValidationException::new);
   }
 }

@@ -42,8 +42,16 @@ export default function TripHistory({ token, hubName, lastCompletedRideId }) {
               </div>
               <div className="ride-receipt">
                 <p className="ride-receipt__total">
-                  {trip.finalCharge == null ? 'Total unavailable' : `Total paid ${formatCharge(trip.finalCharge)}`}
+                  {trip.finalCharge == null ? 'Total unavailable' : `Fare ${formatCharge(trip.finalCharge)}`}
                 </p>
+                {trip.amountPaid != null && (
+                  <p className="ride-receipt__paid">Paid {formatCharge(trip.amountPaid)}</p>
+                )}
+                {trip.paymentStatus && trip.paymentStatus !== 'SETTLED' && (
+                  <p className="hub-message hub-message--error" role="status">
+                    Payment status: {trip.paymentStatus.toLowerCase()}
+                  </p>
+                )}
                 {trip.fare ? (
                   <details>
                     <summary>Fare breakdown</summary>
