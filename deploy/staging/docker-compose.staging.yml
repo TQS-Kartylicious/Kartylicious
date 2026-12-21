@@ -70,6 +70,7 @@ services:
       SIMULATED_PAYMENT_DECLINE_USER_ID: ${SIMULATED_PAYMENT_DECLINE_USER_ID:-}
       RESERVATION_EXPIRY_ENABLED: ${RESERVATION_EXPIRY_ENABLED:-true}
       RESERVATION_EXPIRY_INTERVAL: ${RESERVATION_EXPIRY_INTERVAL:-30s}
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
       # The application currently uses Hibernate schema update. See DEPLOYMENT.md
       # for the production implications and the recommended migration follow-up.
       SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
@@ -143,6 +144,39 @@ services:
     networks:
       - edge
     logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - edge
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+    networks:
+      - edge
+    logging: *default-logging
+
 networks:
   # Frontend <-> backend only. No host port is published for the backend.
   edge:
@@ -157,3 +191,5 @@ volumes:
   # Persistent PostgreSQL data. Docker manages the volume; deployments must
   # never remove it or run destructive fixture scripts against it.
   pgdata:
+  prometheus-data:
+  grafana-data:
