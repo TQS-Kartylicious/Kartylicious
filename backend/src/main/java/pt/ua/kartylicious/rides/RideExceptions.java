@@ -30,9 +30,9 @@ class ActiveRideException extends RideException {
   }
 }
 
-class RideDepositAuthorizationException extends RideException {
-  RideDepositAuthorizationException(boolean immediateRide) {
-    super(immediateRide ? "Update your payment method" : "Security deposit authorization failed.");
+class InvalidReservationDepositException extends RideException {
+  InvalidReservationDepositException() {
+    super("Security deposit authorization failed.");
   }
 }
 

@@ -3,6 +3,9 @@ package pt.ua.kartylicious.bookings;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -13,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +29,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -45,12 +50,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import pt.ua.kartylicious.bookings.port.BookingRepository;
+import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -90,6 +98,8 @@ class BookingPersistenceIT {
   void resetBookingState() {
     jdbcTemplate.update("delete from payment_settlements");
     jdbcTemplate.update("delete from payment_authorizations");
+    jdbcTemplate.update("delete from simulated_payment_tokens");
+    jdbcTemplate.update("delete from payment_methods");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -106,6 +116,7 @@ class BookingPersistenceIT {
             "karty-32-first-user@example.com",
             "not-used",
             UserRole.END_USER));
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, FIRST_USER_ID);
   }
 
   @Test
@@ -158,7 +169,7 @@ class BookingPersistenceIT {
     assertKartStatus("IN_MAINTENANCE");
     assertThatCount("maintenance_tickets", 1);
     assertThatCount("bookings", 0);
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
   }
 
   @ParameterizedTest
@@ -261,6 +272,7 @@ class BookingPersistenceIT {
             "karty-32-second-user@example.com",
             "not-used",
             UserRole.END_USER));
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, secondUserId);
 
     postBooking(firstToken, FIRST_KART_ID, 10, 20).andExpect(status().isOk());
     postBooking(secondToken, FIRST_KART_ID, 20, 30)
@@ -287,13 +299,120 @@ class BookingPersistenceIT {
   @Requirement({"KARTY-36", "KARTY-43"})
   @Test
   void failedDepositAuthorizationDoesNotCreateAReservation() throws Exception {
-    doReturn(false).when(paymentPort).authorizeSecurityDeposit(any(), any());
+    doReturn(DepositAuthorizationOutcome.DECLINED)
+        .when(paymentPort)
+        .authorizeSecurityDeposit(eq(FIRST_USER_ID), any(), anyString());
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
+        .andExpect(jsonPath("$.message").value("Update your payment method"));
+
+    assertThatCount("bookings", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+    assertThatCount("payment_methods where account_id = '" + FIRST_USER_ID + "'", 1);
+  }
+
+  @Test
+  @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Missing card blocks a new reservation")
+  void missingPaymentMethodBlocksBookingWithoutCallingTheGateway() throws Exception {
+    SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_MISSING"))
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+
+    assertThatCount("bookings", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+  }
+
+  @Test
+  @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Expired card blocks a new reservation")
+  void expiredPaymentMethodBlocksBookingWithoutCallingTheGateway() throws Exception {
+    SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
+    SyntheticPaymentFixtures.saveExpired(jdbcTemplate, FIRST_USER_ID);
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_EXPIRED"))
+        .andExpect(
+            jsonPath("$.message").value("Your payment method has expired. Update it first."));
+
+    assertThatCount("bookings", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+    assertThatCount("payment_methods where account_id = '" + FIRST_USER_ID + "'", 1);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+  }
+
+  @ParameterizedTest
+  @EnumSource(names = {"INSUFFICIENT_FUNDS", "DECLINED"})
+  @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Declined card blocks a reservation and remains saved")
+  void declinedPaymentMethodKeepsTheSavedCardAndCreatesNoBookingOrHold(
+      DepositAuthorizationOutcome outcome)
+      throws Exception {
+    SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
+    SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, outcome);
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
+        .andExpect(jsonPath("$.message").value("Update your payment method"));
+
+    assertThatCount("bookings", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertThatCount("payment_methods where account_id = '" + FIRST_USER_ID + "'", 1);
+    assertThatCount("simulated_payment_tokens", 1);
+    assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+  }
+
+  @Test
+  @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Updating a declined card enables manual retry")
+  void updatingDeclinedCardAllowsManualBookingRecovery() throws Exception {
+    SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
+    SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, DepositAuthorizationOutcome.DECLINED);
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
         .andExpect(jsonPath("$.message").value("Update your payment method"));
+    assertThatCount("bookings", 0);
+    assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
+
+    SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, FIRST_USER_ID);
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value("Booking confirmed."));
+    assertThatCount("bookings", 1);
+    assertThatCount("payment_authorizations where status = 'AUTHORIZED'", 1);
+    assertThatCount("karts where id = 'K-101' and status = 'RESERVED'", 1);
+  }
+
+  @Test
+  @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Payment outage returns service unavailable")
+  void paymentOutageRollsBackReservationAndReturnsServiceUnavailable() throws Exception {
+    doThrow(new PaymentServiceUnavailableException())
+        .when(paymentPort)
+        .authorizeSecurityDeposit(eq(FIRST_USER_ID), any(), anyString());
+
+    postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(
+            jsonPath("$.message").value("Payment service unavailable. Please try again later."));
 
     assertThatCount("bookings", 0);
+    assertThatCount("payment_authorizations", 0);
+    assertThatCount("payment_methods where account_id = '" + FIRST_USER_ID + "'", 1);
     assertThatCount("karts where id = 'K-101' and status = 'AVAILABLE'", 1);
   }
 
@@ -376,8 +495,7 @@ class BookingPersistenceIT {
     assertThat(bookingRepository.findById(bookingId).orElseThrow().status())
         .isEqualTo(BookingStatus.CANCELLED);
     assertKartStatus("AVAILABLE");
-    verify(paymentPort).authorizeSecurityDeposit(FIRST_USER_ID, bookingId);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeSecurityDeposit(eq(FIRST_USER_ID), eq(bookingId), anyString());
     verify(paymentPort).releaseSecurityDeposit(FIRST_USER_ID, bookingId);
     assertThat(paymentStatus(bookingId)).isEqualTo("RELEASED");
     assertThatCount("payment_settlements", 0);
@@ -508,7 +626,7 @@ class BookingPersistenceIT {
 
     assertThat(List.of(cancellationStatus, rideStatus)).containsExactlyInAnyOrder(200, 409);
     var booking = bookingRepository.findById(bookingId).orElseThrow();
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort).authorizeSecurityDeposit(any(), any(), anyString());
     if (cancellationStatus == 200) {
       assertThat(booking.status()).isEqualTo(BookingStatus.CANCELLED);
       assertKartStatus("AVAILABLE");
@@ -651,7 +769,9 @@ class BookingPersistenceIT {
   }
 
   private UUID createEndUser(String name) {
-    return createUser(name, UserRole.END_USER);
+    var id = createUser(name, UserRole.END_USER);
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, id);
+    return id;
   }
 
   private UUID createUser(String name, UserRole role) {

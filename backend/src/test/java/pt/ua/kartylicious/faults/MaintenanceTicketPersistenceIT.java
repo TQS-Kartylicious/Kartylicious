@@ -31,6 +31,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import pt.ua.kartylicious.support.SyntheticPaymentFixtures;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,6 +65,8 @@ class MaintenanceTicketPersistenceIT {
   void resetMaintenanceState() {
     jdbcTemplate.update("delete from payment_settlements");
     jdbcTemplate.update("delete from payment_authorizations");
+    jdbcTemplate.update("delete from simulated_payment_tokens");
+    jdbcTemplate.update("delete from payment_methods");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
     jdbcTemplate.update("delete from maintenance_tickets");
@@ -481,6 +484,9 @@ class MaintenanceTicketPersistenceIT {
             "k51-" + id + "@example.test",
             "not-used",
             role));
+    if (role == UserRole.END_USER) {
+      SyntheticPaymentFixtures.saveApproved(jdbcTemplate, id);
+    }
     return id;
   }
 

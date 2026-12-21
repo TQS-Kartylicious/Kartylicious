@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { cancelBooking, createBooking, getActiveBookings } from '../api/bookingsApi.js'
 import { getHub, getHubs } from '../api/hubsApi.js'
+import { getPaymentMethod } from '../api/paymentMethodsApi.js'
 import { endRide, getActiveRide, startRide } from '../api/ridesApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { navigate } from '../navigation.js'
 import FareBreakdown, { formatCharge } from './FareBreakdown.jsx'
 import FaultReportForm from './FaultReportForm.jsx'
 import TripHistory from './TripHistory.jsx'
@@ -28,6 +30,7 @@ function HubDirectoryPage() {
   const [error, setError] = useState('')
   const [bookingMessage, setBookingMessage] = useState('')
   const [bookingError, setBookingError] = useState('')
+  const [cardProblem, setCardProblem] = useState('')
   const [startsAt, setStartsAt] = useState('')
   const [duration, setDuration] = useState('60')
   const [isBooking, setIsBooking] = useState(false)
@@ -78,11 +81,20 @@ function HubDirectoryPage() {
     setHubs(await getHubs(token))
   }
 
+  async function checkCardAndShowProblem() {
+    setCardProblem('')
+    const { method } = await getPaymentMethod(token)
+    if (method && !method.expired) return true
+    setCardProblem(method ? 'Your payment method has expired. Update it first.' : 'Add a payment method first.')
+    return false
+  }
+
   async function startSelectedRide(hubId, kartId, bookingId) {
     if (ride || isLoadingRide || isStartingRide) return
     setIsStartingRide(true)
     setRideError('')
     try {
+      if (!bookingId && !(await checkCardAndShowProblem())) return
       const result = await startRide({ hubId, kartId, bookingId }, token)
       setRide(result)
       if (bookingId) {
@@ -92,7 +104,11 @@ function HubDirectoryPage() {
       setEndHubId(hubId)
       await refreshRentalData()
     } catch (startError) {
-      setRideError(startError.message)
+      if (!bookingId && startError.status === 402) {
+        setCardProblem(startError.message)
+      } else {
+        setRideError(startError.message)
+      }
     } finally {
       setIsStartingRide(false)
     }
@@ -151,6 +167,7 @@ function HubDirectoryPage() {
     const start = new Date(startsAt)
     const end = new Date(start.getTime() + Number(duration) * 60 * 1000)
     try {
+      if (!(await checkCardAndShowProblem())) return
       const result = await createBooking(
         {
           hubId: selectedHubId,
@@ -164,9 +181,23 @@ function HubDirectoryPage() {
       setSelectedKartId('')
       await refreshRentalData()
     } catch (bookingLoadError) {
-      setBookingError(bookingLoadError.message)
+      if (bookingLoadError.status === 402) {
+        setCardProblem(bookingLoadError.message)
+      } else {
+        setBookingError(bookingLoadError.message)
+      }
     } finally {
       setIsBooking(false)
+    }
+  }
+
+  async function dismissCardProblem() {
+    setCardProblem('')
+    setBookingError('')
+    try {
+      await refreshRentalData()
+    } catch (loadError) {
+      setError(loadError.message)
     }
   }
 
@@ -274,6 +305,23 @@ function HubDirectoryPage() {
         <p className="alert alert--error" role="alert">
           {bookingError}
         </p>
+      )}
+      {cardProblem && (
+        <div className="alert alert--error payment-required" role="alert">
+          <p>{cardProblem}</p>
+          <div className="booking-panel__actions">
+            <button className="btn btn--ghost btn--sm" onClick={dismissCardProblem} type="button">
+              Cancel
+            </button>
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => navigate('/settings/payment')}
+              type="button"
+            >
+              Go to Payment Settings
+            </button>
+          </div>
+        </div>
       )}
       {rideError && (
         <p className="alert alert--error" role="alert">

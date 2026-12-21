@@ -7,12 +7,14 @@ public class DatabaseResetHooks {
 
   @Before(
       value = "@KARTY-35 or @KARTY-36 or @KARTY-37 or @KARTY-38 or @KARTY-39 or @KARTY-40"
-          + " or @KARTY-44 or @KARTY-45"
+          + " or @KARTY-42 or @KARTY-44 or @KARTY-45"
           + " or @KARTY-51 or @KARTY-52 or @KARTY-53",
       order = 0)
   public void resetFleetState() throws Exception {
     try (var conn = E2eDatabaseSupport.openConnection();
         Statement stmt = conn.createStatement()) {
+      stmt.executeUpdate("DELETE FROM payment_methods");
+      stmt.executeUpdate("DELETE FROM simulated_payment_tokens");
       stmt.executeUpdate("DELETE FROM payment_settlements");
       stmt.executeUpdate("DELETE FROM payment_authorizations");
       stmt.executeUpdate("DELETE FROM rides");

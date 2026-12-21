@@ -90,7 +90,136 @@ their simulated deposit holds in a single transaction per kart. Configure the
 interval with `RESERVATION_EXPIRY_INTERVAL` (for example, `10s`). The automated
 test and browser fixture configurations disable scheduling for deterministic setup.
 
+## Payment method
+
+An End User manages one simulated debit or credit card through Payment Settings
+(`/settings/payment` in the dashboard). Saving a card only tokenizes it and
+never places a charge or hold. Existing accounts start with no card.
+
+The API is scoped to the authenticated End User (BR12); ownership is derived
+from the JWT, never a request-supplied user ID.
+
+- `GET /api/me/payment-method` returns `204` when no card is saved, or `200`
+  with `brand`, `lastFourDigits`, `expiryMonth`, `expiryYear` and `expired`,
+  plus an identity/version `ETag`. Responses disable caching with
+  `Cache-Control: no-store`.
+- `POST /api/me/payment-method` accepts
+  `{"number":"4242 4242 4242 4242","expiryMonth":12,"expiryYear":2030,"cvc":"123"}`
+  and returns `201` with the masked card and `ETag`. A duplicate card returns
+  `409`. Invalid or rejected details return `400` with
+  `{"message":"Invalid card details"}`. A simulated gateway outage returns
+  `503` with
+  `{"message":"Payment service unavailable. Please try again later."}` and
+  leaves no saved card.
+- `PUT /api/me/payment-method` replaces or renews the saved card with the same
+  JSON body and requires `If-Match` set to the card's current `ETag`. It returns
+  `200` with refreshed masked metadata and a new `ETag`; the update is atomic
+  and preserves the previous card on invalid details, sandbox rejection, outage
+  or persistence failure. A missing `If-Match` returns `428`; a stale `ETag`
+  returns `412` with
+  `{"message":"Your payment method has changed. Please refresh and try again."}`.
+  Same-card renewal updates the expiry and token in place.
+- `DELETE /api/me/payment-method` removes the saved card and its reusable
+  simulator token and requires `If-Match` set to the card's current `ETag`. It
+  returns `204` with no body, removes the card even when it is expired or while
+  a reservation or ride is active, preserves authorization and settlement
+  records, and retains no card history. A missing `If-Match` returns `428`; a
+  stale `ETag`, including after delete and recreate, returns `412` with
+  `{"message":"Your payment method has changed. Please refresh and try again."}`.
+- Missing or invalid authentication returns `401`; other roles return `403`.
+
+### Concurrent payment operations (KARTY-42)
+
+Card writes, reservations and Immediate Ride creation lock the account first.
+Two simultaneous saves leave one card (`201`, then `409`). With the same ETag,
+only the first update or removal succeeds. On `412`, refresh Payment Settings
+and review the current card before retrying. Replacement retires the previous
+simulator token in the same transaction.
+
+If removal commits first, a new rental returns `402` without a hold. If the
+rental commits first, removal leaves its original deposit available for capture
+or release. A rolled-back rental leaves neither a hold nor a kart allocation.
+
+### Reservation payment eligibility
+
+`POST /api/bookings` requires a saved payment method. Before checking kart
+availability or calling the payment gateway, the backend reads the saved card:
+a missing card returns `402` with `{"code":"PAYMENT_METHOD_MISSING","message":"Add a payment method first."}`
+and an expired card returns `402` with
+`{"code":"PAYMENT_METHOD_EXPIRED","message":"Your payment method has expired. Update it first."}`. Neither
+case changes kart status or creates a booking or hold.
+
+With an eligible card, the backend authorizes the simulated deposit using the
+saved token. A decline or insufficient funds returns `402` with
+`{"code":"PAYMENT_DECLINED","message":"Update your payment method"}`; the saved card is kept. A gateway
+outage returns `503` with
+`{"message":"Payment service unavailable. Please try again later."}`. Both
+failures roll back the reservation and leave the kart available and no hold or
+booking persisted.
+
+In the hub directory, confirming a reservation checks for a saved card before
+submitting. Missing or expired cards, and a `402` decline response, show the
+matching message with `Cancel` and `Go to Payment Settings` actions. `Cancel`
+clears the problem and refreshes availability; changing the card opens Payment
+Settings, and returning to the directory requires explicitly submitting the
+reservation again.
+
+Both the Payment Settings form and the backend validate the card number,
+expiry and CVC. The number must contain 13–19 digits after removing spaces and
+pass the Luhn checksum, the month must be `01`–`12`, the card must be valid
+through the current UTC month or later, and the CVC must contain 3–4 digits.
+The UI groups digits, adds the expiry slash automatically, supports pasted
+values, masks the CVC, uses numeric keyboard hints and disables repeat
+submission while a save is pending. `GET` computes the `expired` indicator on
+read and the saved-card view marks an aged-out card as `Expired`. While editing
+a saved card, the page keeps showing the masked current card above blank
+replacement fields; Cancel clears the inputs without changing the saved card,
+and a successful Update clears the inputs and shows “Payment method updated.”.
+The saved-card view offers removal of any saved card, including an expired one.
+Removal asks “Remove payment method?” with “You will need to add a payment
+method before making a new reservation or starting an immediate ride.” Cancel
+keeps the card; Remove clears it, shows “Payment method removed.” and returns
+to the empty state, which remains after a refresh.
+
+### Synthetic card catalogue
+
+Only these synthetic cards are accepted; unknown cards and tokenization
+failures caused by invalid details return `400` with `Invalid card details`.
+Saved outcomes are preserved across restarts in internal token metadata without
+storing card numbers or CVCs.
+
+| Synthetic number       | Simulated outcome                                   |
+| ---------------------- | --------------------------------------------------- |
+| `4242 4242 4242 4242`  | Save and authorize                                  |
+| `5555 5555 5555 4444`  | Save and authorize alternative card (`Mastercard`)  |
+| `4000 0000 0000 0002`  | Reject tokenization (`Invalid card details`)        |
+| `4000 0000 0000 9995`  | Save; decline deposit for insufficient funds        |
+| `4000 0000 0000 0051`  | Save; generic deposit decline                       |
+| `4242 4242 4242 4241`  | Reject invalid checksum (`Invalid card details`)    |
+
+Tokens are internal, and full card numbers and CVCs are never persisted,
+logged, returned or written to browser storage. Only the token and masked
+metadata are stored in the `payment_methods` table, with a unique account key
+enforcing one card per account. The simulator stores each token's future
+authorization outcome separately in `simulated_payment_tokens`.
+
 ## Simulated payments
+
+For an immediate ride, call `POST /api/rides` with `hubId` and `kartId`.
+The server authorizes the deposit against the saved card. A missing, expired
+or declined card returns `402` with the same feedback as a reservation. A
+gateway outage returns `503`. The kart stays available; refresh availability
+and retry manually after resolving the problem. For a reserved ride, include
+`bookingId` to use the existing hold without checking the current card.
+
+Replacing a card retires its token immediately. New reservations and immediate
+rides use only the replacement; removing it blocks both until another card is
+saved. Neither change nor card expiry affects an existing hold. At pickup,
+the server verifies that the booking's hold is still authorized for the rider.
+An invalid hold returns `402` with `{"message":"Security deposit authorization failed."}`
+without starting the ride or trying another card. Cancellation or reservation
+expiry releases the original hold. Ending a ride captures the fare against
+that hold even if the rider removed the card during the ride.
 
 The gateway uses PostgreSQL to store simulated holds (`AUTHORIZED`, `RELEASED`
 or `SETTLED`) and at most one fare capture per ride and hold. There are no card

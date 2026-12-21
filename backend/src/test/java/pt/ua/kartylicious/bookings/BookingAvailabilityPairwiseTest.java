@@ -21,7 +21,6 @@ import org.junit.jupiter.params.provider.CsvFileSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
-import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.hubs.Hub;
 import pt.ua.kartylicious.hubs.Kart;
@@ -29,6 +28,8 @@ import pt.ua.kartylicious.hubs.KartReservationResult;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.municipal.MunicipalRulesService;
+import pt.ua.kartylicious.payments.PaymentMethod;
+import pt.ua.kartylicious.payments.RentalPaymentService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -46,7 +47,9 @@ class BookingAvailabilityPairwiseTest {
 
   @Mock private BookingRepository bookingRepository;
 
-  @Mock private PaymentPort paymentPort;
+  @Mock private RentalPaymentService rentalPaymentService;
+
+  @Mock private PaymentMethod paymentMethod;
 
   @Mock private UserAccountRepository userAccountRepository;
 
@@ -60,12 +63,13 @@ class BookingAvailabilityPairwiseTest {
   void setUp() {
     var municipalRules = new MunicipalRulesProperties();
     when(municipalRulesService.maximumReservationDurationMinutes()).thenReturn(60L);
+    when(rentalPaymentService.requireUsableMethod(USER_ID)).thenReturn(paymentMethod);
     bookingService =
         new BookingService(
             new FareCalculator(municipalRules),
             hubRepository,
             bookingRepository,
-            paymentPort,
+            rentalPaymentService,
             userAccountRepository,
             reservationLifecycleService,
             municipalRulesService,
@@ -112,18 +116,17 @@ class BookingAvailabilityPairwiseTest {
     if (canBook) {
       when(hubRepository.reserveKart(HUB_ID, KART_ID))
           .thenReturn(KartReservationResult.RESERVED);
-      when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
       var response = bookingService.book(requestAt(10, 20), USER_ID);
 
       assertThat(response.status()).isEqualTo(BookingStatus.ACTIVE.name());
       verify(bookingRepository).save(any(Booking.class));
-      verify(paymentPort).authorizeSecurityDeposit(any(), any());
+      verify(rentalPaymentService).authorize(any(), any());
     } else {
       assertThatThrownBy(() -> bookingService.book(requestAt(10, 20), USER_ID))
           .isInstanceOf(KartUnavailableException.class);
       verify(hubRepository, never()).reserveKart(HUB_ID, KART_ID);
       verify(bookingRepository, never()).save(any(Booking.class));
-      verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+      verify(rentalPaymentService, never()).authorize(any(), any());
     }
   }
 

@@ -28,9 +28,9 @@ public class RideExceptionHandler {
     return Map.of("message", exception.getMessage());
   }
 
-  @ExceptionHandler(RideDepositAuthorizationException.class)
+  @ExceptionHandler(InvalidReservationDepositException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
-  public Map<String, String> deposit(RideDepositAuthorizationException exception) {
+  public Map<String, String> deposit(InvalidReservationDepositException exception) {
     return Map.of("message", exception.getMessage());
   }
 
