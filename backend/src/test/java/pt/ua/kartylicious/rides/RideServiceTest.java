@@ -468,6 +468,25 @@ class RideServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
+  void invalidBookingHoldStopsPickupWithoutTryingTheCurrentCard() {
+    givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));
+    var booking = activeBooking(USER_ID);
+    when(reservationLifecycleService.activeByKart(HUB_ID, KART_ID)).thenReturn(List.of(booking));
+    when(paymentPort.hasAuthorizedDeposit(USER_ID, booking.id())).thenReturn(false);
+
+    var request = new RideRequest(HUB_ID, KART_ID, booking.id());
+    assertThatThrownBy(() -> rideService.start(request, USER_ID))
+        .isInstanceOf(RideDepositAuthorizationException.class)
+        .hasMessage("Security deposit authorization failed.");
+    verify(methods, never()).findByAccountId(any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+    verify(hubRepository, never()).startKart(any(), any(), any());
+    verify(rideRepository, never()).save(any());
+    verify(reservationLifecycleService, never()).complete(any());
+  }
+
+  @Test
   @Requirement("KARTY-37")
   void startsAReservedRideOnlyForTheUserWhoReservedIt() {
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.RESERVED, true, false));

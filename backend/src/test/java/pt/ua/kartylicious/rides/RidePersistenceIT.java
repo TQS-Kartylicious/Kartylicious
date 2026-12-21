@@ -216,6 +216,24 @@ class RidePersistenceIT {
         org.mockito.ArgumentMatchers.eq(secondRide), any());
   }
 
+  @Test
+  @Requirement("KARTY-42")
+  void invalidReservationHoldReturnsPaymentRequiredWithoutAnotherAuthorization() throws Exception {
+    var start = Instant.now().plusSeconds(600);
+    var hold = reserve(USER_ID, start, start.plusSeconds(600));
+    jdbcTemplate.update("update bookings set starts_at = current_timestamp - interval '1 minute' "
+        + "where id = ?", hold);
+    when(paymentPort.hasAuthorizedDeposit(USER_ID, hold)).thenReturn(false);
+
+    startReservation(USER_ID, hold)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Security deposit authorization failed."));
+    verify(paymentPort, times(1)).authorizeSecurityDeposit(any(), any(), anyString());
+    assertThat(count("rides")).isZero();
+    assertThat(bookingRepository.findById(hold).orElseThrow().status())
+        .isEqualTo(BookingStatus.ACTIVE);
+  }
+
   private UUID reserve(UUID userId, Instant startsAt, Instant endsAt) throws Exception {
     mockMvc.perform(
             post("/api/bookings")

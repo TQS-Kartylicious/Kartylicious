@@ -99,7 +99,7 @@ public class RideSteps {
     assertThat(
         page().getByText("Booking confirmed.", new Page.GetByTextOptions().setExact(true)))
         .isVisible();
-    makeReservationCurrent(kartId);
+    E2eDatabaseSupport.makeReservationCurrent(kartId);
   }
 
   @When("I click {string} for my reserved mini-kart")
@@ -336,18 +336,6 @@ public class RideSteps {
       case "University Gardens" -> "university-gardens";
       default -> throw new IllegalArgumentException("Unknown hub: " + hubName);
     };
-  }
-
-  private void makeReservationCurrent(String kartId) throws Exception {
-    try (var connection = E2eDatabaseSupport.openConnection();
-        var statement =
-            connection.prepareStatement(
-                "update bookings set starts_at = current_timestamp - interval '1 minute', "
-                    + "ends_at = current_timestamp + interval '30 minutes' "
-                    + "where kart_id = ? and status = 'ACTIVE'")) {
-      statement.setString(1, kartId);
-      statement.executeUpdate();
-    }
   }
 
   private static String token() {

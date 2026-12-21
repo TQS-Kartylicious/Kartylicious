@@ -24,6 +24,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.api.Timeout;
 import pt.ua.kartylicious.e2e.support.DatabaseResetHooks;
+import pt.ua.kartylicious.e2e.support.E2eDatabaseSupport;
 
 @Tag("e2e")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -810,6 +811,35 @@ class PaymentSettingsPlaywrightIT {
       PlaywrightAssertions.assertThat(page.getByRole(AriaRole.BUTTON,
           new Page.GetByRoleOptions().setName("End Ride"))).isVisible();
       assertThat(attempts.get()).isEqualTo(2);
+    }
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  @Timeout(60)
+  void reservedRideStartsAfterRemovingTheCard() throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/34", "123");
+      var back = page.getByRole(AriaRole.BUTTON,
+          new Page.GetByRoleOptions().setName("Back to dashboard"));
+      back.click();
+      attemptReservation(page);
+      PlaywrightAssertions.assertThat(page.getByText("Booking confirmed.")).isVisible();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Payment Settings"))
+          .click();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
+          .click();
+      PlaywrightAssertions.assertThat(page.getByText("Payment method removed.")).isVisible();
+      E2eDatabaseSupport.makeReservationCurrent("K-101");
+      back.click();
+      page.getByRole(AriaRole.REGION, new Page.GetByRoleOptions().setName("Active trips"))
+          .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Start Ride")).click();
+      PlaywrightAssertions.assertThat(page.getByRole(AriaRole.BUTTON,
+          new Page.GetByRoleOptions().setName("End Ride"))).isVisible();
     }
   }
 

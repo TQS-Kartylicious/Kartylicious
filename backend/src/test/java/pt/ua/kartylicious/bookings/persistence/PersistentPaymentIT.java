@@ -41,6 +41,8 @@ import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.hubs.FleetTelemetryService;
 import pt.ua.kartylicious.hubs.TelemetryObservation;
+import pt.ua.kartylicious.payments.PaymentMethodRequest;
+import pt.ua.kartylicious.payments.PaymentMethodService;
 import pt.ua.kartylicious.registration.UserAccount;
 import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
@@ -64,6 +66,7 @@ class PersistentPaymentIT {
   private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
 
   @Autowired private PaymentPort payments;
+  @Autowired private PaymentMethodService cards;
   @Autowired private BookingService bookings;
   @Autowired private ReservationLifecycleService lifecycle;
   @Autowired private BookingRepository bookingRepository;
@@ -171,6 +174,86 @@ class PersistentPaymentIT {
     assertThat(count("rides")).isZero();
     assertThat(count("payment_authorizations")).isZero();
     assertThat(kartStatus()).isEqualTo("AVAILABLE");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacementRetiresTheOldTokenButKeepsItsBookingHoldUsable() {
+    var original = cards.find(USER).orElseThrow();
+    var hold = reserve();
+    cards.replace(new PaymentMethodRequest("4000000000000051", 12, 2099, "123"),
+        USER, original.etag());
+    assertThat(payments.authorizeSecurityDeposit(USER, UUID.randomUUID(), original.token())
+        .authorized()).isFalse();
+    makeCurrent(hold);
+    var ride = rides.start(new RideRequest(HUB, KART, hold), USER).id();
+    prepareReturn(ride, 10);
+    rides.end(ride, new RideCompletionRequest(HUB), USER);
+    assertThat(authorizationStatus(hold)).isEqualTo("SETTLED");
+    assertThat(count("payment_authorizations")).isOne();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void bothNewRentalTypesUseOnlyTheReplacementAndRequireACardAfterRemoval() {
+    var replacement = cards.replace(new PaymentMethodRequest("4000000000009995", 12, 2099, "123"),
+        USER, cards.find(USER).orElseThrow().etag());
+    assertNewRentalsBlocked("Update your payment method");
+    cards.delete(USER, replacement.etag());
+    assertNewRentalsBlocked("Add a payment method first.");
+  }
+
+  private void assertNewRentalsBlocked(String reason) {
+    assertThatThrownBy(this::reserve).hasMessage(reason);
+    assertThatThrownBy(() -> rides.start(new RideRequest(HUB, KART), USER)).hasMessage(reason);
+    assertThat(count("payment_authorizations")).isZero();
+    assertThat(count("bookings")).isZero();
+    assertThat(count("rides")).isZero();
+    assertThat(kartStatus()).isEqualTo("AVAILABLE");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Requirement("KARTY-42")
+  void pickupAndSettlementSurviveCardRemovalOrExpiry(boolean remove) {
+    var hold = reserve();
+    if (remove) {
+      cards.delete(USER, cards.find(USER).orElseThrow().etag());
+    } else {
+      jdbc.update("update payment_methods set expiry_year = 2098 where account_id = ?", USER);
+    }
+    makeCurrent(hold);
+    var ride = rides.start(new RideRequest(HUB, KART, hold), USER).id();
+    prepareReturn(ride, 10);
+    rides.end(ride, new RideCompletionRequest(HUB), USER);
+    assertThat(authorizationStatus(hold)).isEqualTo("SETTLED");
+    assertThat(count("payment_authorizations")).isOne();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void removalDuringImmediateRidePreservesFinalCapture() {
+    var ride = rides.start(new RideRequest(HUB, KART), USER).id();
+    cards.delete(USER, cards.find(USER).orElseThrow().etag());
+    prepareReturn(ride, 10);
+    rides.end(ride, new RideCompletionRequest(HUB), USER);
+    assertThat(authorizationStatus(ride)).isEqualTo("SETTLED");
+    assertThat(amount(ride)).isEqualByComparingTo(FARE);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void cancellationAndExpiryReleaseOriginalHoldsAfterRemoval() {
+    var first = reserve();
+    var second = bookings.book(window(30, 40), USER).id();
+    cards.delete(USER, cards.find(USER).orElseThrow().etag());
+    bookings.cancel(first, USER);
+    assertThat(authorizationStatus(first)).isEqualTo("RELEASED");
+    assertThat(authorizationStatus(second)).isEqualTo("AUTHORIZED");
+    endAtNow(second);
+    lifecycle.expireKart(KART);
+    assertThat(authorizationStatus(second)).isEqualTo("RELEASED");
+    assertThat(count("payment_settlements")).isZero();
   }
 
   @Test

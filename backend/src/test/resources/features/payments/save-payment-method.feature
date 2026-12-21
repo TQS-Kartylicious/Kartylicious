@@ -41,13 +41,20 @@ Feature: Save and view a payment method
 
     @KARTY-42 @BR12
     Scenario: Replace a saved card with valid details
-      Given I am logged in as an End User with a saved payment method
+      Given my saved test card declines deposits
       When I open Payment Settings from the dashboard
       And I replace the saved card with "5555 5555 5555 4444" expiry "11/31" and CVC "456"
       Then the payment page shows "Payment method updated."
       And my saved card shows brand "Mastercard" and last four digits "4444"
       And the card form inputs are cleared
       And the replaced saved card details remain after refreshing
+      When I return to the dashboard from Payment Settings
+      And the "K-101" mini-kart is available at the "Central Square" municipal hub
+      And I select the "K-101" mini-kart
+      And I choose a future start time and a duration of 30 minutes
+      And I confirm the booking
+      Then the booking page shows "Booking confirmed."
+      And my active trips include the "K-101" mini-kart
 
   Rule: A rental needs a saved payment method
 

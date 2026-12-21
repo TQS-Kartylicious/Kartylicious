@@ -91,7 +91,9 @@ public class PaymentMethodService {
             existing.createdAt(),
             now);
     try {
-      return repository.save(updated);
+      var saved = repository.save(updated);
+      paymentPort.removeToken(existing.token());
+      return saved;
     } catch (PaymentMethodConflictException exception) {
       throw new PaymentMethodPreconditionFailedException();
     }

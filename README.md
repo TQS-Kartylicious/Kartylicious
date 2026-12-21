@@ -188,6 +188,15 @@ gateway outage returns `503`. The kart stays available; refresh availability
 and retry manually after resolving the problem. For a reserved ride, include
 `bookingId` to use the existing hold without checking the current card.
 
+Replacing a card retires its token immediately. New reservations and immediate
+rides use only the replacement; removing it blocks both until another card is
+saved. Neither change nor card expiry affects an existing hold. At pickup,
+the server verifies that the booking's hold is still authorized for the rider.
+An invalid hold returns `402` with `{"message":"Security deposit authorization failed."}`
+without starting the ride or trying another card. Cancellation or reservation
+expiry releases the original hold. Ending a ride captures the fare against
+that hold even if the rider removed the card during the ride.
+
 The gateway uses PostgreSQL to store simulated holds (`AUTHORIZED`, `RELEASED`
 or `SETTLED`) and at most one fare capture per ride and hold. There are no card
 details or money transfers. A reserved ride uses the booking ID as its hold

@@ -127,6 +127,9 @@ public class RideService {
       throw new RideKartUnavailableException();
     }
 
+    if (validReservation != null && !paymentPort.hasAuthorizedDeposit(userId, validReservation.id())) {
+      throw new RideDepositAuthorizationException(false);
+    }
     if (!hubRepository.startKart(request.hubId(), request.kartId(), expectedStatus)) {
       throw new RideKartUnavailableException();
     }
@@ -134,8 +137,6 @@ public class RideService {
     var authorizationId = validReservation == null ? rideId : validReservation.id();
     if (validReservation == null) {
       rentalPayments.authorize(userId, rideId);
-    } else if (!paymentPort.hasAuthorizedDeposit(userId, authorizationId)) {
-      throw new RideDepositAuthorizationException(false);
     }
     var ride =
         new Ride(

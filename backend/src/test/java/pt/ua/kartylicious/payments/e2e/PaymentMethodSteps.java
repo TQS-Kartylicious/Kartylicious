@@ -48,11 +48,16 @@ public class PaymentMethodSteps {
         .isVisible();
   }
 
-  @Given("I am logged in as an End User with a saved payment method")
-  public void hasSavedPaymentMethod() {
+  @Given("my saved test card declines deposits")
+  public void hasDecliningCard() {
     openPaymentSettings();
-    saveSyntheticCard("4242 4242 4242 4242", "12/30", "123");
+    saveSyntheticCard("4000 0000 0000 0051", "12/34", "123");
     paymentPageShows("Payment method saved.");
+    returnToDashboard();
+  }
+
+  @When("I return to the dashboard from Payment Settings")
+  public void returnToDashboard() {
     page()
         .getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"))
         .click();
