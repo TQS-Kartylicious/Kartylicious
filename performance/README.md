@@ -9,10 +9,23 @@ python3 -B performance/run.py all --output performance/results/local
 
 The output directory must be new. To run one workload, replace `all` with
 `booking`, `discovery`, `booking-contention`, `return-contention`,
-`telemetry`, or `health`. The complete run takes roughly five minutes
+`telemetry`, `health`, or `soak`. The complete run takes roughly five minutes
 after image build and initialization. A nonzero exit means at least one
 workload missed its criteria or could not run. The runner still attempts the
 remaining workloads and saves aggregate JSON for completed measurements.
+
+Run the optional sustained-load soak separately; it holds 50 authenticated
+users on hub discovery for 10 minutes and writes its aggregate JSON evidence:
+
+```sh
+python3 -B performance/run.py soak --output performance/results/soak-local
+```
+
+The soak has no warm-up exclusion. It gates hub list and detail p95 latency
+below 300 ms and valid-response/error rates below 1% for the whole run and for
+each five-minute half. `soak.json` includes per-half latency and error metrics
+so that degradation between the first and second half is visible. This remains
+an opt-in local test and is not part of regular CI.
 
 Run the trip activity workload separately to give its 50 riders their own
 completed receipts and active rides:
@@ -43,6 +56,7 @@ in the temporary directory.
 | Return contention | 20 independent rides started through the normal API with simulated deposit holds. Guarded SQL supplies trusted arrival observations. The two-space destination starts with one kart parked. Each rider submits one return at the shared timestamp. Require one success, 19 validated full-hub conflicts, occupancy equal to capacity, 19 still-active and uncharged rides and exactly one settlement. |
 | Telemetry | The original 11-kart simulator sends its configured 10 readings/s to the existing MQTT broker. A separate MQTT subscriber counts unique topic/timestamp pairs on the broker, and authenticated Actuator timer deltas measure processing. Warm-up is 10 seconds followed by 60 seconds of measurement. The rounded observed publication rate must be 10.0/s. Window edges can differ by one observation because publication and processing are asynchronous. |
 | Health | Schedule one `GET /actuator/health` probe in each of 60 one-second slots. Require exactly 60 probes, zero slot overruns and at least 99.5% HTTP 200 responses with `UP`. This measures the local observation window. |
+| Soak | 50 authenticated VUs continuously request hub list and detail for 10 minutes. Require p95 <300 ms and <1% invalid responses overall and in each five-minute half. |
 
 The two sustained HTTP reports show throughput as measured request count
 divided by the 60-second sending interval. A request started before the
