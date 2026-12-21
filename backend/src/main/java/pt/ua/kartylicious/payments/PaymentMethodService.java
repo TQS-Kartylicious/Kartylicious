@@ -69,17 +69,7 @@ public class PaymentMethodService {
   @Transactional
   public PaymentMethod replace(
       PaymentMethodRequest request, UUID accountId, String expectedEtag) {
-    if (expectedEtag == null || expectedEtag.isBlank()) {
-      throw new PaymentMethodPreconditionRequiredException();
-    }
-    userAccountRepository.lockById(accountId).orElseThrow();
-    var existing =
-        repository
-            .findByAccountId(accountId)
-            .orElseThrow(PaymentMethodPreconditionFailedException::new);
-    if (!existing.etag().equals(normalizeEtag(expectedEtag))) {
-      throw new PaymentMethodPreconditionFailedException();
-    }
+    var existing = requireMatchingCard(accountId, expectedEtag);
     var card = request == null ? null : request.toCardDetails();
     var validated = validator.validate(card);
     var normalizedCard =
@@ -109,6 +99,16 @@ public class PaymentMethodService {
 
   @Transactional
   public void delete(UUID accountId, String expectedEtag) {
+    var existing = requireMatchingCard(accountId, expectedEtag);
+    try {
+      repository.delete(existing);
+    } catch (PaymentMethodConflictException exception) {
+      throw new PaymentMethodPreconditionFailedException();
+    }
+    paymentPort.removeToken(existing.token());
+  }
+
+  private PaymentMethod requireMatchingCard(UUID accountId, String expectedEtag) {
     if (expectedEtag == null || expectedEtag.isBlank()) {
       throw new PaymentMethodPreconditionRequiredException();
     }
@@ -120,12 +120,7 @@ public class PaymentMethodService {
     if (!existing.etag().equals(normalizeEtag(expectedEtag))) {
       throw new PaymentMethodPreconditionFailedException();
     }
-    try {
-      repository.delete(existing);
-    } catch (PaymentMethodConflictException exception) {
-      throw new PaymentMethodPreconditionFailedException();
-    }
-    paymentPort.removeToken(existing.token());
+    return existing;
   }
 
   private static String normalizeEtag(String etag) {

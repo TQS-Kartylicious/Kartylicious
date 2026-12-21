@@ -750,7 +750,7 @@ class PaymentMethodPersistenceIT {
 
   @Test
   @Requirement("KARTY-42")
-  void deletePreservesAuthorizationAndSettlementRecords() throws Exception {
+  void deletePreservesAuthorizationAndSettlementRecordsAndAllowsLaterCapture() throws Exception {
     var etag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
     var token = tokenFor(END_USER);
     var settledOperation = UUID.randomUUID();
@@ -760,10 +760,6 @@ class PaymentMethodPersistenceIT {
         .isEqualTo(DepositAuthorizationOutcome.AUTHORIZED);
     assertThat(paymentPort.authorizeSecurityDeposit(END_USER, releasedOperation, token))
         .isEqualTo(DepositAuthorizationOutcome.AUTHORIZED);
-    assertThat(paymentPort.captureFinalCharge(
-            END_USER, settledOperation, rideId, new BigDecimal("7.00")))
-        .isTrue();
-    paymentPort.releaseSecurityDeposit(END_USER, releasedOperation);
 
     deleteCard(END_USER, etag).andExpect(status().isNoContent());
 
@@ -774,6 +770,10 @@ class PaymentMethodPersistenceIT {
                 Integer.class,
                 token))
         .isZero();
+    assertThat(paymentPort.captureFinalCharge(
+            END_USER, settledOperation, rideId, new BigDecimal("7.00")))
+        .isTrue();
+    paymentPort.releaseSecurityDeposit(END_USER, releasedOperation);
     assertThat(jdbcTemplate.queryForObject(
             "select status from payment_authorizations where operation_id = ?",
             String.class,
