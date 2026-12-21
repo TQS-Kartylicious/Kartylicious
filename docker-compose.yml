@@ -42,6 +42,11 @@ services:
       RESERVATION_EXPIRY_INTERVAL: ${RESERVATION_EXPIRY_INTERVAL:-30s}
       TECHNICAL_METRICS_PROCESSING_LAG_THRESHOLD: ${TECHNICAL_METRICS_PROCESSING_LAG_THRESHOLD:-5s}
       TECHNICAL_METRICS_TELEMETRY_SILENCE_THRESHOLD: ${TECHNICAL_METRICS_TELEMETRY_SILENCE_THRESHOLD:-5s}
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+      MANAGEMENT_PROMETHEUS_METRICS_EXPORT_ENABLED: "true"
+      MONITORING_SCRAPE_ENABLED: "true"
+      MONITORING_SCRAPE_USERNAME: prometheus
+      MONITORING_SCRAPE_PASSWORD: ${PROMETHEUS_PASSWORD:?Set PROMETHEUS_PASSWORD in .env}
     networks:
       - default
       - fleet
@@ -72,9 +77,55 @@ services:
     networks:
       - fleet
 
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    depends_on:
+      - backend
+      - blackbox-exporter
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    configs:
+      - source: prometheus_scrape_password
+        target: /etc/prometheus/secrets/scrape_password
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheusdata:/prometheus
+    ports:
+      - "9090:9090"
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
 networks:
   fleet:
     internal: true
 
 volumes:
   pgdata:
+  prometheusdata:
+  grafanadata:
+
+configs:
+  prometheus_scrape_password:
+    content: ${PROMETHEUS_PASSWORD:?Set PROMETHEUS_PASSWORD in .env}

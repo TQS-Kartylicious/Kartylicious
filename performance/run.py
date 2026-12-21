@@ -22,7 +22,8 @@ from telemetry import measure
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
-SUITES = ("telemetry", "booking", "discovery", "booking-contention", "return-contention", "health")
+SUITES = ("telemetry", "booking", "discovery", "booking-contention", "return-contention",
+          "health", "soak")
 DB = "kartylicious_perf"
 MARKER = "kartylicious-disposable-performance"
 

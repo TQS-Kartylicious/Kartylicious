@@ -1,0 +1,265 @@
+{
+  "suite": "soak",
+  "duration_ms": 600233.113375,
+  "metrics": {
+    "hub_list_other_unexpected": {
+      "rate": 0,
+      "count": 0
+    },
+    "soak_first_hub_list_latency_ms": {
+      "min": 0.470166,
+      "med": 2.58175,
+      "p(95)": 24.297551749999975,
+      "p(99)": 114.75154409999999,
+      "max": 894.316292,
+      "count": 56396,
+      "avg": 8.036760846833099,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    },
+    "hub_detail_other_unexpected": {
+      "count": 0,
+      "rate": 0
+    },
+    "soak_second_hub_detail_error_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 56953,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "discovery_peak_http_5xx_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 226698,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "iteration_duration": {
+      "min": 251.087958,
+      "med": 256.381417,
+      "p(95)": 289.5407416,
+      "p(99)": 433.38321183999983,
+      "max": 1355.480876,
+      "count": 113349,
+      "avg": 264.68882795737863
+    },
+    "hub_detail_http_5xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_list_unexpected": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    },
+    "soak_first_hub_detail_error_rate": {
+      "passes": 0,
+      "fails": 56396,
+      "rate": 0,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "hub_list_requests": {
+      "count": 113349,
+      "rate": 188.84163081683297
+    },
+    "hub_list_auth_failures": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_list_unexpected_4xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_detail_conflicts": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_detail_unexpected_4xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_detail_latency_ms": {
+      "avg": 5.054045668528127,
+      "min": 0.012208,
+      "med": 2.003791,
+      "p(95)": 14.46405819999999,
+      "p(99)": 65.16234336,
+      "max": 496.924376,
+      "count": 113349,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    },
+    "soak_second_hub_list_error_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 56953,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "hub_detail_network_failures": {
+      "count": 0,
+      "rate": 0
+    },
+    "soak_first_hub_list_error_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 56396,
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "hub_list_conflicts": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_list_successes": {
+      "count": 113349,
+      "rate": 188.84163081683297
+    },
+    "hub_list_http_5xx_rate": {
+      "passes": 0,
+      "fails": 113349,
+      "rate": 0
+    },
+    "hub_detail_unexpected": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    },
+    "hub_detail_requests": {
+      "count": 113349,
+      "rate": 188.84163081683297
+    },
+    "soak_second_hub_list_latency_ms": {
+      "max": 798.509417,
+      "count": 56953,
+      "avg": 6.870735960564025,
+      "min": 0.503083,
+      "med": 2.704708,
+      "p(95)": 17.00802479999995,
+      "p(99)": 87.98608163999981,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    },
+    "hub_detail_auth_failures": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_list_latency_ms": {
+      "med": 2.643833,
+      "p(95)": 20.27218279999997,
+      "p(99)": 102.80809983999998,
+      "max": 894.316292,
+      "count": 113349,
+      "avg": 7.450883465050361,
+      "min": 0.470166,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    },
+    "vus": {
+      "value": 50,
+      "min": 50,
+      "max": 50
+    },
+    "soak_first_hub_detail_latency_ms": {
+      "p(99)": 76.36454229999991,
+      "max": 496.924376,
+      "count": 56396,
+      "avg": 5.4845135730193,
+      "min": 0.041001,
+      "med": 1.9356875,
+      "p(95)": 16.60201024999998,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    },
+    "data_sent": {
+      "count": 110927845,
+      "rate": 184807.9396624308
+    },
+    "hub_detail_successes": {
+      "count": 113349,
+      "rate": 188.84163081683297
+    },
+    "iterations": {
+      "count": 113349,
+      "rate": 188.84163081683297
+    },
+    "hub_detail_http_5xx_rate": {
+      "rate": 0,
+      "passes": 0,
+      "fails": 113349
+    },
+    "hub_list_http_5xx": {
+      "count": 0,
+      "rate": 0
+    },
+    "hub_list_network_failures": {
+      "rate": 0,
+      "count": 0
+    },
+    "data_received": {
+      "count": 290938073,
+      "rate": 484708.46828844363
+    },
+    "vus_max": {
+      "max": 50,
+      "value": 50,
+      "min": 50
+    },
+    "soak_second_hub_detail_latency_ms": {
+      "p(95)": 12.969216199999991,
+      "p(99)": 51.72757147999999,
+      "max": 439.473153,
+      "count": 56953,
+      "avg": 4.627787737573057,
+      "min": 0.012208,
+      "med": 2.064042,
+      "thresholds": {
+        "p(95)<300": {
+          "ok": true
+        }
+      }
+    }
+  },
+  "k6_exit_code": 0,
+  "passed": true
+}
