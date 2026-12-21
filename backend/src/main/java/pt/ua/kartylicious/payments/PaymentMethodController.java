@@ -2,6 +2,7 @@ package pt.ua.kartylicious.payments;
 
 import java.util.UUID;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -9,7 +10,9 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -31,7 +34,7 @@ public class PaymentMethodController {
         .map(
             method ->
                 ResponseEntity.ok()
-                    .eTag(etag(method))
+                    .eTag(method.etag())
                     .cacheControl(CacheControl.noStore())
                     .body(paymentMethodService.toResponse(method)))
         .orElseGet(
@@ -43,12 +46,21 @@ public class PaymentMethodController {
       @RequestBody PaymentMethodRequest request, @AuthenticationPrincipal Jwt jwt) {
     var saved = paymentMethodService.save(request, UUID.fromString(jwt.getSubject()));
     return ResponseEntity.status(HttpStatus.CREATED)
-        .eTag(etag(saved))
+        .eTag(saved.etag())
         .cacheControl(CacheControl.noStore())
         .body(paymentMethodService.toResponse(saved));
   }
 
-  private static String etag(PaymentMethod method) {
-    return method.id() + "-" + method.version();
+  @PutMapping
+  public ResponseEntity<PaymentMethodResponse> replace(
+      @RequestBody PaymentMethodRequest request,
+      @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+      @AuthenticationPrincipal Jwt jwt) {
+    var updated =
+        paymentMethodService.replace(request, UUID.fromString(jwt.getSubject()), ifMatch);
+    return ResponseEntity.ok()
+        .eTag(updated.etag())
+        .cacheControl(CacheControl.noStore())
+        .body(paymentMethodService.toResponse(updated));
   }
 }

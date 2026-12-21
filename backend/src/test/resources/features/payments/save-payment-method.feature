@@ -36,3 +36,15 @@ Feature: Save and view a payment method
         | invalid CVC             | 4242 4242 4242 4242  | 12/34  | 12  |
         | missing required fields |                      |        |     |
         | sandbox-rejected card   | 4000 0000 0000 0002  | 12/34  | 123 |
+
+  Rule: An End User can replace a saved card without losing it on failure
+
+    @KARTY-42 @BR12
+    Scenario: Replace a saved card with valid details
+      Given I am logged in as an End User with a saved payment method
+      When I open Payment Settings from the dashboard
+      And I replace the saved card with "5555 5555 5555 4444" expiry "11/31" and CVC "456"
+      Then the payment page shows "Payment method updated."
+      And my saved card shows brand "Mastercard" and last four digits "4444"
+      And the card form inputs are cleared
+      And the replaced saved card details remain after refreshing

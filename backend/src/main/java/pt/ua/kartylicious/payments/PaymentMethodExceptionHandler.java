@@ -29,6 +29,24 @@ public class PaymentMethodExceptionHandler {
         .body(Map.of("message", exception.getMessage()));
   }
 
+  @ExceptionHandler(PaymentMethodPreconditionRequiredException.class)
+  @ResponseStatus(HttpStatus.PRECONDITION_REQUIRED)
+  public ResponseEntity<Map<String, String>> preconditionRequired(
+      PaymentMethodPreconditionRequiredException exception) {
+    return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
+        .cacheControl(CacheControl.noStore())
+        .body(Map.of("message", exception.getMessage()));
+  }
+
+  @ExceptionHandler(PaymentMethodPreconditionFailedException.class)
+  @ResponseStatus(HttpStatus.PRECONDITION_FAILED)
+  public ResponseEntity<Map<String, String>> preconditionFailed(
+      PaymentMethodPreconditionFailedException exception) {
+    return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
+        .cacheControl(CacheControl.noStore())
+        .body(Map.of("message", exception.getMessage()));
+  }
+
   @ExceptionHandler(PaymentServiceUnavailableException.class)
   @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
   public ResponseEntity<Map<String, String>> unavailable(

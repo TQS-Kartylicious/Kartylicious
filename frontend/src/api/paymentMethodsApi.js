@@ -2,9 +2,9 @@ import { apiFetch } from './apiClient.js'
 
 export async function getPaymentMethod(token) {
   const response = await apiFetch('/api/me/payment-method', {}, token)
-  if (response.status === 204) return null
+  if (response.status === 204) return { method: null, etag: null }
   if (!response.ok) throw new Error('We could not load your payment method.')
-  return response.json()
+  return { method: await response.json(), etag: response.headers.get('ETag') }
 }
 
 export async function savePaymentMethod(card, token) {
@@ -19,5 +19,20 @@ export async function savePaymentMethod(card, token) {
   )
   const body = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(body.message || 'We could not save your payment method.')
-  return body
+  return { method: body, etag: response.headers.get('ETag') }
+}
+
+export async function replacePaymentMethod(card, etag, token) {
+  const response = await apiFetch(
+    '/api/me/payment-method',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': etag || '' },
+      body: JSON.stringify(card),
+    },
+    token,
+  )
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.message || 'We could not update your payment method.')
+  return { method: body, etag: response.headers.get('ETag') }
 }

@@ -23,6 +23,10 @@ public record PaymentMethod(
     return YearMonth.of(expiryYear, expiryMonth).isBefore(currentMonth);
   }
 
+  public String etag() {
+    return id + "-" + version;
+  }
+
   @Override
   public String toString() {
     return "PaymentMethod[id=%s, brand=%s, lastFourDigits=%s, expiry=%02d/%d, version=%d]"

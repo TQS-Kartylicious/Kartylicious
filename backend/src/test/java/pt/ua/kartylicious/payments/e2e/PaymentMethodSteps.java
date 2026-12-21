@@ -45,6 +45,30 @@ public class PaymentMethodSteps {
         .isVisible();
   }
 
+  @Given("I am logged in as an End User with a saved payment method")
+  public void hasSavedPaymentMethod() {
+    openPaymentSettings();
+    saveSyntheticCard("4242 4242 4242 4242", "12/30", "123");
+    paymentPageShows("Payment method saved.");
+    page()
+        .getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"))
+        .click();
+    page().waitForURL("**/dashboard");
+  }
+
+  @When("I replace the saved card with {string} expiry {string} and CVC {string}")
+  public void replaceSavedCard(String number, String expiry, String cvc) {
+    page()
+        .getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+        .click();
+    page().getByLabel("Card number").fill(number);
+    page().getByLabel("Expiry date").fill(expiry);
+    page().getByLabel("CVC").fill(cvc);
+    page()
+        .getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+        .click();
+  }
+
   @When("I save the synthetic card {string} with expiry {string} and CVC {string}")
   public void saveSyntheticCard(String number, String expiry, String cvc) {
     page().getByLabel("Card number").fill(number);
@@ -97,6 +121,13 @@ public class PaymentMethodSteps {
   public void savedCardDetailsRemainAfterRefreshing() {
     page().reload();
     PlaywrightAssertions.assertThat(page().getByText("Visa •••• 4242")).isVisible();
+    PlaywrightAssertions.assertThat(page().getByText("Test environment")).isVisible();
+  }
+
+  @Then("the replaced saved card details remain after refreshing")
+  public void replacedSavedCardDetailsRemainAfterRefreshing() {
+    page().reload();
+    PlaywrightAssertions.assertThat(page().getByText("Mastercard •••• 4444")).isVisible();
     PlaywrightAssertions.assertThat(page().getByText("Test environment")).isVisible();
   }
 }

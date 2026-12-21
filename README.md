@@ -99,6 +99,14 @@ from the JWT, never a request-supplied user ID.
   `503` with
   `{"message":"Payment service unavailable. Please try again later."}` and
   leaves no saved card.
+- `PUT /api/me/payment-method` replaces or renews the saved card with the same
+  JSON body and requires `If-Match` set to the card's current `ETag`. It returns
+  `200` with refreshed masked metadata and a new `ETag`; the update is atomic
+  and preserves the previous card on invalid details, sandbox rejection, outage
+  or persistence failure. A missing `If-Match` returns `428`; a stale `ETag`
+  returns `412` with
+  `{"message":"Your payment method has changed. Please refresh and try again."}`.
+  Same-card renewal updates the expiry and token in place.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
 Both the Payment Settings form and the backend validate the card number,
@@ -108,7 +116,10 @@ through the current UTC month or later, and the CVC must contain 3–4 digits.
 The UI groups digits, adds the expiry slash automatically, supports pasted
 values, masks the CVC, uses numeric keyboard hints and disables repeat
 submission while a save is pending. `GET` computes the `expired` indicator on
-read and the saved-card view marks an aged-out card as `Expired`.
+read and the saved-card view marks an aged-out card as `Expired`. While editing
+a saved card, the page keeps showing the masked current card above blank
+replacement fields; Cancel clears the inputs without changing the saved card,
+and a successful Update clears the inputs and shows “Payment method updated.”.
 
 ### Synthetic card catalogue
 

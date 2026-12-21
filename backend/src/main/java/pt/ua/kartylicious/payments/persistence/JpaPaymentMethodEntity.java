@@ -74,6 +74,15 @@ class JpaPaymentMethodEntity {
     this.updatedAt = method.updatedAt();
   }
 
+  void updateFrom(PaymentMethod method) {
+    this.token = method.token();
+    this.brand = method.brand();
+    this.lastFourDigits = method.lastFourDigits();
+    this.expiryMonth = method.expiryMonth();
+    this.expiryYear = method.expiryYear();
+    this.updatedAt = method.updatedAt();
+  }
+
   PaymentMethod toPaymentMethod() {
     return new PaymentMethod(
         id,

@@ -17,3 +17,15 @@ class PaymentMethodAlreadyExistsException extends PaymentMethodException {
     super("A payment method is already saved.");
   }
 }
+
+class PaymentMethodPreconditionRequiredException extends PaymentMethodException {
+  PaymentMethodPreconditionRequiredException() {
+    super("An If-Match header is required.");
+  }
+}
+
+class PaymentMethodPreconditionFailedException extends PaymentMethodException {
+  PaymentMethodPreconditionFailedException() {
+    super("Your payment method has changed. Please refresh and try again.");
+  }
+}

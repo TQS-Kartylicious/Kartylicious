@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { getPaymentMethod, savePaymentMethod } from '../api/paymentMethodsApi.js'
+import {
+  getPaymentMethod,
+  replacePaymentMethod,
+  savePaymentMethod,
+} from '../api/paymentMethodsApi.js'
 import { useAuth } from '../auth/AuthContext.jsx'
 import { navigate } from '../navigation.js'
 import Brand from './Brand.jsx'
@@ -79,6 +83,8 @@ function isValidCard(number, expiry, cvc) {
 function PaymentSettingsPage() {
   const { token, user, logout } = useAuth()
   const [method, setMethod] = useState(null)
+  const [etag, setEtag] = useState(null)
+  const [isEditing, setIsEditing] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -95,7 +101,9 @@ function PaymentSettingsPage() {
     setLoadError('')
     getPaymentMethod(token)
       .then((result) => {
-        if (!isCancelled) setMethod(result)
+        if (isCancelled) return
+        setMethod(result.method)
+        setEtag(result.etag)
       })
       .catch((loadError) => {
         if (!isCancelled) setLoadError(loadError.message)
@@ -113,6 +121,26 @@ function PaymentSettingsPage() {
     navigate('/login')
   }
 
+  function clearInputs() {
+    setNumber('')
+    setExpiry('')
+    setCvc('')
+  }
+
+  function handleEdit() {
+    clearInputs()
+    setError('')
+    setMessage('')
+    setIsEditing(true)
+  }
+
+  function handleCancel() {
+    clearInputs()
+    setError('')
+    setMessage('')
+    setIsEditing(false)
+  }
+
   async function handleSubmit(event) {
     event.preventDefault()
     if (savingRef.current || isSaving) return
@@ -124,23 +152,24 @@ function PaymentSettingsPage() {
       return
     }
     const { expiryMonth, expiryYear } = parseExpiry(expiry)
+    const isReplacement = Boolean(method)
     savingRef.current = true
     setIsSaving(true)
     try {
-      const saved = await savePaymentMethod(
-        {
-          number: digits,
-          expiryMonth,
-          expiryYear,
-          cvc,
-        },
-        token,
-      )
-      setMethod(saved)
-      setMessage('Payment method saved.')
-      setNumber('')
-      setExpiry('')
-      setCvc('')
+      const card = {
+        number: digits,
+        expiryMonth,
+        expiryYear,
+        cvc,
+      }
+      const result = isReplacement
+        ? await replacePaymentMethod(card, etag, token)
+        : await savePaymentMethod(card, token)
+      setMethod(result.method)
+      setEtag(result.etag)
+      setMessage(isReplacement ? 'Payment method updated.' : 'Payment method saved.')
+      clearInputs()
+      if (isReplacement) setIsEditing(false)
     } catch (saveError) {
       setError(saveError.message)
     } finally {
@@ -214,82 +243,115 @@ function PaymentSettingsPage() {
             <p className="screen-loader" role="status">
               Loading your payment method…
             </p>
-          ) : loadError ? null : method ? (
-            <section className="payment-card" aria-labelledby="saved-payment-title">
-              <h2 id="saved-payment-title">Saved payment method</h2>
-              <p className="payment-card__brand">
-                {method.brand} •••• {method.lastFourDigits}
-              </p>
-              <p className="payment-card__expiry">
-                Expires {String(method.expiryMonth).padStart(2, '0')}/{method.expiryYear}
-              </p>
-              {method.expired && (
-                <span className="status-pill status-pill--critical">Expired</span>
-              )}
-            </section>
-          ) : (
+          ) : loadError ? null : (
             <>
-              <p className="empty-state" role="status">
-                No payment method saved.
-              </p>
-              <form className="form-stack" onSubmit={handleSubmit} noValidate>
-                <div className="form-field">
-                  <label htmlFor="card-number">Card number</label>
-                  <input
-                    id="card-number"
-                    name="cardNumber"
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9 ]*"
-                    autoComplete="cc-number"
-                    placeholder="4242 4242 4242 4242"
-                    maxLength={23}
-                    value={number}
-                    onChange={handleNumberChange}
-                  />
-                </div>
-                <div className="form-grid__row">
+              {method ? (
+                <>
+                  <section className="payment-card" aria-labelledby="saved-payment-title">
+                    <h2 id="saved-payment-title">Saved payment method</h2>
+                    <p className="payment-card__brand">
+                      {method.brand} •••• {method.lastFourDigits}
+                    </p>
+                    <p className="payment-card__expiry">
+                      Expires {String(method.expiryMonth).padStart(2, '0')}/{method.expiryYear}
+                    </p>
+                    {method.expired && (
+                      <span className="status-pill status-pill--critical">Expired</span>
+                    )}
+                  </section>
+                  {!isEditing && (
+                    <div className="form-actions">
+                      <button
+                        className="btn btn--primary"
+                        type="button"
+                        onClick={handleEdit}
+                      >
+                        Update payment method
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="empty-state" role="status">
+                  No payment method saved.
+                </p>
+              )}
+              {(!method || isEditing) && (
+                <form className="form-stack" onSubmit={handleSubmit} noValidate>
                   <div className="form-field">
-                    <label htmlFor="card-expiry">Expiry date</label>
+                    <label htmlFor="card-number">Card number</label>
                     <input
-                      id="card-expiry"
-                      name="cardExpiry"
+                      id="card-number"
+                      name="cardNumber"
                       type="text"
                       inputMode="numeric"
-                      pattern="[0-9/]*"
-                      autoComplete="cc-exp"
-                      placeholder="MM/YY"
-                      maxLength={5}
-                      value={expiry}
-                      onChange={handleExpiryChange}
+                      pattern="[0-9 ]*"
+                      autoComplete="cc-number"
+                      placeholder="4242 4242 4242 4242"
+                      maxLength={23}
+                      value={number}
+                      onChange={handleNumberChange}
                     />
                   </div>
-                  <div className="form-field">
-                    <label htmlFor="card-cvc">CVC</label>
-                    <input
-                      id="card-cvc"
-                      name="cardCvc"
-                      type="password"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="cc-csc"
-                      maxLength={4}
-                      value={cvc}
-                      onChange={handleCvcChange}
-                    />
+                  <div className="form-grid__row">
+                    <div className="form-field">
+                      <label htmlFor="card-expiry">Expiry date</label>
+                      <input
+                        id="card-expiry"
+                        name="cardExpiry"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9/]*"
+                        autoComplete="cc-exp"
+                        placeholder="MM/YY"
+                        maxLength={5}
+                        value={expiry}
+                        onChange={handleExpiryChange}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="card-cvc">CVC</label>
+                      <input
+                        id="card-cvc"
+                        name="cardCvc"
+                        type="password"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        autoComplete="cc-csc"
+                        maxLength={4}
+                        value={cvc}
+                        onChange={handleCvcChange}
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="form-actions">
-                  <button
-                    className="btn btn--primary"
-                    type="submit"
-                    disabled={isSaving}
-                    aria-busy={isSaving}
-                  >
-                    {isSaving ? 'Saving…' : 'Save payment method'}
-                  </button>
-                </div>
-              </form>
+                  <div className="form-actions">
+                    {method && (
+                      <button
+                        className="btn btn--ghost"
+                        type="button"
+                        onClick={handleCancel}
+                        disabled={isSaving}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      className="btn btn--primary"
+                      type="submit"
+                      disabled={isSaving}
+                      aria-busy={isSaving}
+                    >
+                      {isSaving
+                        ? method
+                          ? 'Updating…'
+                          : 'Saving…'
+                        : method
+                          ? 'Update payment method'
+                          : 'Save payment method'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </section>

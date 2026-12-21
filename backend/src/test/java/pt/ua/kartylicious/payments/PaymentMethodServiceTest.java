@@ -21,6 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import pt.ua.kartylicious.bookings.port.CardTokenizationResult;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
@@ -220,8 +221,165 @@ class PaymentMethodServiceTest {
     assertThat(nextMonthService.toResponse(card).expired()).isTrue();
   }
 
+  @Test
+  @Requirement("KARTY-42")
+  void etagCombinesIdentityAndVersion() {
+    var method = existingMethod();
+
+    assertThat(method.etag()).isEqualTo(method.id() + "-" + method.version());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceUpdatesTheCardInPlaceAndRefreshesMetadata() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_new", "Mastercard", "4444")));
+    when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    var updated = service.replace(replacementRequest(), ACCOUNT_ID, existing.etag());
+
+    assertThat(updated.id()).isEqualTo(existing.id());
+    assertThat(updated.accountId()).isEqualTo(ACCOUNT_ID);
+    assertThat(updated.token()).isEqualTo("tok_new");
+    assertThat(updated.brand()).isEqualTo("Mastercard");
+    assertThat(updated.lastFourDigits()).isEqualTo("4444");
+    assertThat(updated.expiryMonth()).isEqualTo(11);
+    assertThat(updated.expiryYear()).isEqualTo(2031);
+    assertThat(updated.createdAt()).isEqualTo(existing.createdAt());
+    assertThat(updated.updatedAt()).isEqualTo(NOW);
+    assertThat(updated.version()).isEqualTo(existing.version());
+    assertThat(updated.toString()).doesNotContain("5555555555554444").doesNotContain("456");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceAllowsSameCardRenewal() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_renewed", "Visa", "4242")));
+    when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+    var updated =
+        service.replace(
+            new PaymentMethodRequest("4242 4242 4242 4242", 12, 2031, "123"),
+            ACCOUNT_ID,
+            existing.etag());
+
+    assertThat(updated.token()).isEqualTo("tok_renewed");
+    assertThat(updated.lastFourDigits()).isEqualTo("4242");
+    assertThat(updated.expiryYear()).isEqualTo(2031);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceRequiresAnIfMatchEtag() {
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, null))
+        .isInstanceOf(PaymentMethodPreconditionRequiredException.class);
+
+    verify(userAccountRepository, never()).lockById(any());
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceRejectsAStaleEtagWithoutTouchingTheCard() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, "stale-etag"))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class)
+        .hasMessage("Your payment method has changed. Please refresh and try again.");
+
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceRejectsWhenNoCardIsSaved() {
+    stubLockedAccount();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, "any-etag"))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class);
+
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalWhenDetailsAreInvalid() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    var invalid = new PaymentMethodRequest("4242424242424241", 12, 2030, "123");
+
+    assertThatThrownBy(() -> service.replace(invalid, ACCOUNT_ID, existing.etag()))
+        .isInstanceOf(InvalidCardDetailsException.class)
+        .hasMessage("Invalid card details");
+
+    verify(paymentPort, never()).tokenize(any());
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalWhenTheSimulatorRejectsTokenization() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    when(paymentPort.tokenize(any())).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, existing.etag()))
+        .isInstanceOf(InvalidCardDetailsException.class);
+
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalDuringAPaymentServiceOutage() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    doThrow(new PaymentServiceUnavailableException()).when(paymentPort).tokenize(any());
+
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, existing.etag()))
+        .isInstanceOf(PaymentServiceUnavailableException.class)
+        .hasMessage("Payment service unavailable. Please try again later.");
+
+    verify(repository, never()).save(any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceTranslatesAnOptimisticLockRaceIntoAPreconditionFailure() {
+    stubLockedAccount();
+    var existing = existingMethod();
+    when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(existing));
+    when(paymentPort.tokenize(any()))
+        .thenReturn(Optional.of(new CardTokenizationResult("tok_new", "Visa", "4242")));
+    when(repository.save(any())).thenThrow(new OptimisticLockingFailureException("stale"));
+
+    assertThatThrownBy(() -> service.replace(replacementRequest(), ACCOUNT_ID, existing.etag()))
+        .isInstanceOf(PaymentMethodPreconditionFailedException.class)
+        .hasMessage("Your payment method has changed. Please refresh and try again.");
+  }
+
   private PaymentMethodRequest validRequest() {
     return new PaymentMethodRequest("4242 4242 4242 4242", 12, 2030, "123");
+  }
+
+  private PaymentMethodRequest replacementRequest() {
+    return new PaymentMethodRequest("5555 5555 5555 4444", 11, 2031, "456");
   }
 
   private PaymentMethod existingMethod() {

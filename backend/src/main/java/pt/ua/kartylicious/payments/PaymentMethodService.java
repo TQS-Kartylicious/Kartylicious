@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.kartylicious.bookings.port.CardDetails;
@@ -63,6 +64,58 @@ public class PaymentMethodService {
     } catch (DataIntegrityViolationException exception) {
       throw new PaymentMethodAlreadyExistsException();
     }
+  }
+
+  @Transactional
+  public PaymentMethod replace(
+      PaymentMethodRequest request, UUID accountId, String expectedEtag) {
+    if (expectedEtag == null || expectedEtag.isBlank()) {
+      throw new PaymentMethodPreconditionRequiredException();
+    }
+    userAccountRepository.lockById(accountId).orElseThrow();
+    var existing =
+        repository
+            .findByAccountId(accountId)
+            .orElseThrow(PaymentMethodPreconditionFailedException::new);
+    if (!existing.etag().equals(normalizeEtag(expectedEtag))) {
+      throw new PaymentMethodPreconditionFailedException();
+    }
+    var card = request == null ? null : request.toCardDetails();
+    var validated = validator.validate(card);
+    var normalizedCard =
+        new CardDetails(
+            validated.number(), validated.expiryMonth(), validated.expiryYear(), card.cvc());
+    var tokenized =
+        paymentPort.tokenize(normalizedCard).orElseThrow(InvalidCardDetailsException::new);
+    var now = clock.instant();
+    var updated =
+        new PaymentMethod(
+            existing.id(),
+            accountId,
+            tokenized.token(),
+            tokenized.brand(),
+            tokenized.lastFourDigits(),
+            validated.expiryMonth(),
+            validated.expiryYear(),
+            existing.version(),
+            existing.createdAt(),
+            now);
+    try {
+      return repository.save(updated);
+    } catch (OptimisticLockingFailureException exception) {
+      throw new PaymentMethodPreconditionFailedException();
+    }
+  }
+
+  private static String normalizeEtag(String etag) {
+    var value = etag.trim();
+    if (value.startsWith("W/")) {
+      value = value.substring(2);
+    }
+    if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+      value = value.substring(1, value.length() - 1);
+    }
+    return value;
   }
 
   @Transactional(readOnly = true)

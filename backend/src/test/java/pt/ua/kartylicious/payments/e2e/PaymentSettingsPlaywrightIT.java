@@ -225,6 +225,213 @@ class PaymentSettingsPlaywrightIT {
     }
   }
 
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void endUserReplacesSavedCardAndSeesRefreshedMaskedDetails() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByLabel("Card number")).hasValue("");
+      PlaywrightAssertions.assertThat(page.getByLabel("Expiry date")).hasValue("");
+      PlaywrightAssertions.assertThat(page.getByLabel("CVC")).hasValue("");
+
+      page.getByLabel("Card number").fill("5555 5555 5555 4444");
+      page.getByLabel("Expiry date").fill("11/31");
+      page.getByLabel("CVC").fill("456");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Payment method updated.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Mastercard •••• 4444")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).hasCount(0);
+      PlaywrightAssertions.assertThat(page.getByLabel("Card number")).hasCount(0);
+
+      page.reload();
+      PlaywrightAssertions.assertThat(page.getByText("Mastercard •••• 4444")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Expires 11/2031")).isVisible();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void cancelClearsReplacementInputsWithoutChangingTheSavedCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("5555 5555 5555 4444");
+      page.getByLabel("Expiry date").fill("11/31");
+      page.getByLabel("CVC").fill("456");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel")).click();
+
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByLabel("Card number")).hasCount(0);
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      PlaywrightAssertions.assertThat(page.getByLabel("Card number")).hasValue("");
+      PlaywrightAssertions.assertThat(page.getByLabel("Expiry date")).hasValue("");
+      PlaywrightAssertions.assertThat(page.getByLabel("CVC")).hasValue("");
+
+      page.reload();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void sameCardRenewalRefreshesTheExpiry() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("4242 4242 4242 4242");
+      page.getByLabel("Expiry date").fill("12/33");
+      page.getByLabel("CVC").fill("321");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText("Payment method updated.", new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Expires 12/2033")).isVisible();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void rejectedReplacementPreservesThePreviousCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("4000 0000 0000 0002");
+      page.getByLabel("Expiry date").fill("12/30");
+      page.getByLabel("CVC").fill("123");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(page.getByText("Invalid card details")).isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+
+      page.reload();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void staleReplacementShowsRefreshMessageAndPreservesTheCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+      var ifMatchSeen = new java.util.concurrent.atomic.AtomicBoolean();
+      page.route(
+          "**/api/me/payment-method",
+          route -> {
+            if ("PUT".equals(route.request().method())) {
+              ifMatchSeen.set(
+                  route.request().headers().containsKey("if-match")
+                      || route.request().headers().containsKey("If-Match"));
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(412)
+                      .setContentType("application/json")
+                      .setBody(
+                          "{\"message\":\"Your payment method has changed."
+                              + " Please refresh and try again.\"}"));
+            } else {
+              route.resume();
+            }
+          });
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("5555 5555 5555 4444");
+      page.getByLabel("Expiry date").fill("11/31");
+      page.getByLabel("CVC").fill("456");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Your payment method has changed. Please refresh and try again.",
+                  new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+      assertThat(ifMatchSeen.get()).isTrue();
+    }
+  }
+
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void outageDuringReplacementPreservesThePreviousCard() {
+    try (var page = browser.newPage()) {
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+      page.route(
+          "**/api/me/payment-method",
+          route -> {
+            if ("PUT".equals(route.request().method())) {
+              route.fulfill(
+                  new Route.FulfillOptions()
+                      .setStatus(503)
+                      .setContentType("application/json")
+                      .setBody(
+                          "{\"message\":\"Payment service unavailable."
+                              + " Please try again later.\"}"));
+            } else {
+              route.resume();
+            }
+          });
+
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+      page.getByLabel("Card number").fill("5555 5555 5555 4444");
+      page.getByLabel("Expiry date").fill("11/31");
+      page.getByLabel("CVC").fill("456");
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"))
+          .click();
+
+      PlaywrightAssertions.assertThat(
+              page.getByText(
+                  "Payment service unavailable. Please try again later.",
+                  new Page.GetByTextOptions().setExact(true)))
+          .isVisible();
+      PlaywrightAssertions.assertThat(page.getByText("Visa •••• 4242")).isVisible();
+    }
+  }
+
+  private void saveCard(Page page, String number, String expiry, String cvc) {
+    page.getByLabel("Card number").fill(number);
+    page.getByLabel("Expiry date").fill(expiry);
+    page.getByLabel("CVC").fill(cvc);
+    page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Save payment method"))
+        .click();
+    PlaywrightAssertions.assertThat(
+            page.getByText("Payment method saved.", new Page.GetByTextOptions().setExact(true)))
+        .isVisible();
+  }
+
   private void openPaymentSettings(Page page) {
     registerAndOpenDashboard(page);
     page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Payment Settings"))

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -497,6 +498,214 @@ class PaymentMethodPersistenceIT {
     assertThat(declined.authorizeSecurityDeposit(END_USER, UUID.randomUUID(), approved.token()))
         .isEqualTo(DepositAuthorizationOutcome.DECLINED);
     assertThat(count("payment_authorizations")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceReturnsOkWithRefreshedMetadataNewEtagAndNoStore() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var originalToken = tokenFor(END_USER);
+
+    replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().isOk())
+        .andExpect(header().exists("ETag"))
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.brand").value("Mastercard"))
+        .andExpect(jsonPath("$.lastFourDigits").value("4444"))
+        .andExpect(jsonPath("$.expiryMonth").value(11))
+        .andExpect(jsonPath("$.expiryYear").value(2031))
+        .andExpect(jsonPath("$.expired").value(false))
+        .andExpect(jsonPath("$.token").doesNotExist())
+        .andExpect(jsonPath("$.number").doesNotExist())
+        .andExpect(jsonPath("$.cvc").doesNotExist());
+
+    var row =
+        jdbcTemplate.queryForMap(
+            "select id, version from payment_methods where account_id = ?", END_USER);
+    var refreshedEtag = "\"" + row.get("id") + "-" + row.get("version") + "\"";
+    assertThat(refreshedEtag).isNotEqualTo(originalEtag);
+    assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
+    assertThat(tokenFor(END_USER)).isNotEqualTo(originalToken);
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(header().string("ETag", refreshedEtag))
+        .andExpect(jsonPath("$.brand").value("Mastercard"))
+        .andExpect(jsonPath("$.lastFourDigits").value("4444"));
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceRequiresIfMatchAndRejectsStaleEtags() throws Exception {
+    replace(END_USER, null, "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().is(428));
+
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().isOk());
+
+    replace(END_USER, originalEtag, "4242 4242 4242 4242", 12, 2030, "123")
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(
+            jsonPath("$.message")
+                .value("Your payment method has changed. Please refresh and try again."));
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value("4444"))
+        .andExpect(jsonPath("$.brand").value("Mastercard"));
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceAllowsSameCardRenewal() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+
+    var result =
+        replace(END_USER, originalEtag, "4242 4242 4242 4242", 12, 2033, "321")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.brand").value("Visa"))
+            .andExpect(jsonPath("$.lastFourDigits").value("4242"))
+            .andExpect(jsonPath("$.expiryMonth").value(12))
+            .andExpect(jsonPath("$.expiryYear").value(2033))
+            .andReturn();
+
+    assertThat(result.getResponse().getHeader("ETag")).isNotEqualTo(originalEtag);
+    assertThat(count("payment_methods where account_id = '" + END_USER + "'")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalCardWhenDetailsAreRejected() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var originalToken = tokenFor(END_USER);
+
+    replace(END_USER, originalEtag, "4242 4242 4242 4241", 12, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    replace(END_USER, originalEtag, "4000 0000 0000 0002", 12, 2030, "123")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+    replace(END_USER, originalEtag, "4242 4242 4242 4242", 12, 2030, "12")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("Invalid card details"));
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.brand").value("Visa"))
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"));
+    assertThat(tokenFor(END_USER)).isEqualTo(originalToken);
+    assertThat(count("payment_methods")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalCardDuringAPaymentServiceOutage() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var originalToken = tokenFor(END_USER);
+    doThrow(new PaymentServiceUnavailableException()).when(paymentPort).tokenize(any());
+    try {
+      replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(
+              jsonPath("$.message")
+                  .value("Payment service unavailable. Please try again later."));
+
+      mockMvc
+          .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.brand").value("Visa"))
+          .andExpect(jsonPath("$.lastFourDigits").value("4242"));
+      assertThat(tokenFor(END_USER)).isEqualTo(originalToken);
+    } finally {
+      doCallRealMethod().when(paymentPort).tokenize(any());
+    }
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replacePreservesTheOriginalCardWhenPersistingTheUpdateFails() throws Exception {
+    var originalEtag = createCard(END_USER, "4242 4242 4242 4242", 12, 2030, "123");
+    var originalToken = tokenFor(END_USER);
+    jdbcTemplate.execute(
+        """
+        create or replace function reject_payment_method_update() returns trigger as $$
+        begin
+          raise exception 'forced payment method update failure';
+        end;
+        $$ language plpgsql
+        """);
+    jdbcTemplate.execute(
+        """
+        create trigger reject_payment_method_update
+        before update on payment_methods
+        for each row execute function reject_payment_method_update()
+        """);
+    try {
+      replace(END_USER, originalEtag, "5555 5555 5555 4444", 11, 2031, "456")
+          .andExpect(status().is5xxServerError());
+    } finally {
+      jdbcTemplate.execute(
+          "drop trigger if exists reject_payment_method_update on payment_methods");
+      jdbcTemplate.execute("drop function if exists reject_payment_method_update()");
+    }
+
+    mockMvc
+        .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.brand").value("Visa"))
+        .andExpect(jsonPath("$.lastFourDigits").value("4242"));
+    assertThat(tokenFor(END_USER)).isEqualTo(originalToken);
+    assertThat(count("payment_methods")).isEqualTo(1);
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void replaceRejectsUnauthenticatedAndNonEndUserAccess() throws Exception {
+    mockMvc
+        .perform(
+            put("/api/me/payment-method")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("If-Match", "\"any\"")
+                .content(cardJson("5555555555554444", 11, 2031, "456")))
+        .andExpect(status().isUnauthorized());
+
+    replace(OPERATOR, "\"any\"", "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().isForbidden());
+    replace(ADMIN, "\"any\"", "5555 5555 5555 4444", 11, 2031, "456")
+        .andExpect(status().isForbidden());
+
+    assertThat(count("payment_methods")).isZero();
+  }
+
+  private String createCard(UUID userId, String number, int month, int year, String cvc)
+      throws Exception {
+    return save(userId, number, month, year, cvc)
+        .andExpect(status().isCreated())
+        .andReturn()
+        .getResponse()
+        .getHeader("ETag");
+  }
+
+  private ResultActions replace(
+      UUID userId, String etag, String number, int month, int year, String cvc) throws Exception {
+    var request =
+        put("/api/me/payment-method")
+            .header("Authorization", bearer(userId))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(cardJson(number, month, year, cvc));
+    if (etag != null) {
+      request.header("If-Match", etag);
+    }
+    return mockMvc.perform(request);
+  }
+
+  private String tokenFor(UUID userId) {
+    return jdbcTemplate.queryForObject(
+        "select token from payment_methods where account_id = ?", String.class, userId);
   }
 
   private ResultActions saveRaw(UUID userId, String json) throws Exception {

@@ -2,6 +2,7 @@ package pt.ua.kartylicious.payments.persistence;
 
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Repository;
 import pt.ua.kartylicious.payments.PaymentMethod;
 import pt.ua.kartylicious.payments.port.PaymentMethodRepository;
@@ -21,6 +22,15 @@ public class JpaPaymentMethodRepositoryAdapter implements PaymentMethodRepositor
 
   @Override
   public PaymentMethod save(PaymentMethod method) {
+    var existing = repository.findById(method.id());
+    if (existing.isPresent()) {
+      var entity = existing.get();
+      if (method.version() != entity.toPaymentMethod().version()) {
+        throw new OptimisticLockingFailureException("Stale payment method version.");
+      }
+      entity.updateFrom(method);
+      return repository.saveAndFlush(entity).toPaymentMethod();
+    }
     return repository.saveAndFlush(new JpaPaymentMethodEntity(method)).toPaymentMethod();
   }
 }
