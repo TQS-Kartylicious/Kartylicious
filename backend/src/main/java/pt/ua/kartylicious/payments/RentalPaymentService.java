@@ -30,7 +30,7 @@ public class RentalPaymentService {
     }
   }
 
-  public String requireUsableToken(UUID accountId) {
+  public PaymentMethod requireUsableMethod(UUID accountId) {
     final PaymentMethod method;
     try {
       method =
@@ -40,30 +40,27 @@ public class RentalPaymentService {
     } catch (DataAccessException exception) {
       throw new PaymentServiceUnavailableException(exception);
     }
-    if (method.expired(clock)) {
-      throw new ExpiredPaymentMethodException();
-    }
-    return method.token();
+    checkExpiry(method);
+    return method;
   }
 
-  public void authorize(UUID accountId, UUID operationId, String paymentToken) {
-    final var outcome =
-        authorizeWithPort(accountId, operationId, paymentToken);
+  public void authorize(PaymentMethod method, UUID operationId) {
+    // The card can expire while the reservation waits for a kart lock.
+    checkExpiry(method);
+    final DepositAuthorizationOutcome outcome;
+    try {
+      outcome = paymentPort.authorizeSecurityDeposit(method.accountId(), operationId, method.token());
+    } catch (DataAccessException exception) {
+      throw new PaymentServiceUnavailableException(exception);
+    }
     if (outcome == null || !outcome.authorized()) {
       throw new PaymentDeclinedException();
     }
   }
 
-  private DepositAuthorizationOutcome authorizeWithPort(
-      UUID accountId, UUID operationId, String paymentToken) {
-    try {
-      return paymentPort.authorizeSecurityDeposit(accountId, operationId, paymentToken);
-    } catch (DataAccessException exception) {
-      throw new PaymentServiceUnavailableException(exception);
+  private void checkExpiry(PaymentMethod method) {
+    if (method.expired(clock)) {
+      throw new ExpiredPaymentMethodException();
     }
-  }
-
-  public void authorize(UUID accountId, UUID operationId) {
-    authorize(accountId, operationId, requireUsableToken(accountId));
   }
 }

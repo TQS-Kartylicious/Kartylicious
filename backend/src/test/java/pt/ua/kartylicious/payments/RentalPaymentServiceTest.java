@@ -45,21 +45,37 @@ class RentalPaymentServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void authorizesUsingTheSavedCardToken() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
     when(paymentPort.authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved"))
         .thenReturn(DepositAuthorizationOutcome.AUTHORIZED);
 
-    service.authorize(ACCOUNT, OPERATION);
+    service.authorize(service.requireUsableMethod(ACCOUNT), OPERATION);
 
     verify(paymentPort).authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved");
+    verify(paymentPort, never()).captureFinalCharge(any(), any(), any(), any());
   }
 
   @Test
+  @Requirement("KARTY-42")
+  void rejectsACardThatExpiredWhileWaitingForTheKart() {
+    when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
+    var card = service.requireUsableMethod(ACCOUNT);
+    var january = Clock.fixed(Instant.parse("2027-01-01T00:00:00Z"), ZoneOffset.UTC);
+    var afterWait = new RentalPaymentService(repository, paymentPort, january);
+
+    assertThatThrownBy(() -> afterWait.authorize(card, OPERATION))
+        .isInstanceOf(ExpiredPaymentMethodException.class);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
   void rejectsAMissingCardWithoutCallingTheGateway() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.requireUsableToken(ACCOUNT))
+    assertThatThrownBy(() -> service.requireUsableMethod(ACCOUNT))
         .isInstanceOf(MissingPaymentMethodException.class)
         .hasMessage("Add a payment method first.");
 
@@ -67,24 +83,27 @@ class RentalPaymentServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void acceptsACardExpiringThisMonth() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
 
-    assertThat(service.requireUsableToken(ACCOUNT)).isEqualTo("tok_saved");
+    assertThat(service.requireUsableMethod(ACCOUNT).token()).isEqualTo("tok_saved");
   }
 
   @Test
+  @Requirement("KARTY-42")
   void acceptsACardExpiringNextMonth() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(1, 2027)));
 
-    assertThat(service.requireUsableToken(ACCOUNT)).isEqualTo("tok_saved");
+    assertThat(service.requireUsableMethod(ACCOUNT).token()).isEqualTo("tok_saved");
   }
 
   @Test
+  @Requirement("KARTY-42")
   void rejectsAnExpiredCardWithoutCallingTheGateway() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(11, 2026)));
 
-    assertThatThrownBy(() -> service.requireUsableToken(ACCOUNT))
+    assertThatThrownBy(() -> service.requireUsableMethod(ACCOUNT))
         .isInstanceOf(ExpiredPaymentMethodException.class)
         .hasMessage("Your payment method has expired. Update it first.");
 
@@ -92,44 +111,51 @@ class RentalPaymentServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void mapsInsufficientFundsToAPaymentDecline() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
     when(paymentPort.authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved"))
         .thenReturn(DepositAuthorizationOutcome.INSUFFICIENT_FUNDS);
 
-    assertThatThrownBy(() -> service.authorize(ACCOUNT, OPERATION))
+    var card = service.requireUsableMethod(ACCOUNT);
+    assertThatThrownBy(() -> service.authorize(card, OPERATION))
         .isInstanceOf(PaymentDeclinedException.class)
         .hasMessage("Update your payment method");
   }
 
   @Test
+  @Requirement("KARTY-42")
   void mapsGenericDeclinedOutcomeToAPaymentDecline() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
     when(paymentPort.authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved"))
         .thenReturn(DepositAuthorizationOutcome.DECLINED);
 
-    assertThatThrownBy(() -> service.authorize(ACCOUNT, OPERATION))
+    var card = service.requireUsableMethod(ACCOUNT);
+    assertThatThrownBy(() -> service.authorize(card, OPERATION))
         .isInstanceOf(PaymentDeclinedException.class)
         .hasMessage("Update your payment method");
   }
 
   @Test
+  @Requirement("KARTY-42")
   void propagatesPaymentGatewayOutage() {
     when(repository.findByAccountId(ACCOUNT)).thenReturn(Optional.of(method(12, 2026)));
     when(paymentPort.authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved"))
         .thenThrow(new PaymentServiceUnavailableException());
 
-    assertThatThrownBy(() -> service.authorize(ACCOUNT, OPERATION))
+    var card = service.requireUsableMethod(ACCOUNT);
+    assertThatThrownBy(() -> service.authorize(card, OPERATION))
         .isInstanceOf(PaymentServiceUnavailableException.class)
         .hasMessage("Payment service unavailable. Please try again later.");
   }
 
   @Test
+  @Requirement("KARTY-42")
   void mapsPaymentMethodStoreOutageToServiceUnavailable() {
     when(repository.findByAccountId(ACCOUNT))
         .thenThrow(new DataAccessResourceFailureException("synthetic outage"));
 
-    assertThatThrownBy(() -> service.requireUsableToken(ACCOUNT))
+    assertThatThrownBy(() -> service.requireUsableMethod(ACCOUNT))
         .isInstanceOf(PaymentServiceUnavailableException.class)
         .hasMessage("Payment service unavailable. Please try again later.");
     verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());

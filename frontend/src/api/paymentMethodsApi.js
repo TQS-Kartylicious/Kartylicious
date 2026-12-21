@@ -3,6 +3,7 @@ import { apiFetch } from './apiClient.js'
 export async function getPaymentMethod(token) {
   const response = await apiFetch('/api/me/payment-method', {}, token)
   if (response.status === 204) return { method: null, etag: null }
+  if (response.status === 503) throw new Error('Payment service unavailable. Please try again later.')
   if (!response.ok) throw new Error('We could not load your payment method.')
   return { method: await response.json(), etag: response.headers.get('ETag') }
 }

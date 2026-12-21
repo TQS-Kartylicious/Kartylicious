@@ -64,7 +64,7 @@ public class BookingService {
     if (!user.active()) {
       throw new BookingValidationException("User account is inactive.");
     }
-    var paymentToken = rentalPaymentService.requireUsableToken(userId);
+    var paymentMethod = rentalPaymentService.requireUsableMethod(userId);
     var activeBookings =
         reservationLifecycleService.activeByKart(request.hubId(), request.kartId());
     var elsewhere = reservationLifecycleService.unexpiredAtOtherHubs(
@@ -86,7 +86,7 @@ public class BookingService {
     }
 
     var bookingId = UUID.randomUUID();
-    rentalPaymentService.authorize(userId, bookingId, paymentToken);
+    rentalPaymentService.authorize(paymentMethod, bookingId);
     var booking =
         new Booking(
             bookingId,

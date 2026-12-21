@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -305,6 +305,7 @@ class BookingPersistenceIT {
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
         .andExpect(jsonPath("$.message").value("Update your payment method"));
 
     assertThatCount("bookings", 0);
@@ -351,10 +352,11 @@ class BookingPersistenceIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = { "INSUFFICIENT_FUNDS", "DECLINED" })
+  @EnumSource(names = {"INSUFFICIENT_FUNDS", "DECLINED"})
   @Requirement({ "KARTY-42", "BR7" })
   @XrayTest(summary = "KARTY-42: Declined card blocks a reservation and remains saved")
-  void declinedPaymentMethodKeepsTheSavedCardAndCreatesNoBookingOrHold(String outcome)
+  void declinedPaymentMethodKeepsTheSavedCardAndCreatesNoBookingOrHold(
+      DepositAuthorizationOutcome outcome)
       throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
     SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, outcome);
@@ -376,7 +378,7 @@ class BookingPersistenceIT {
   @XrayTest(summary = "KARTY-42: Updating a declined card enables manual retry")
   void updatingDeclinedCardAllowsManualBookingRecovery() throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
-    SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, "DECLINED");
+    SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, DepositAuthorizationOutcome.DECLINED);
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())

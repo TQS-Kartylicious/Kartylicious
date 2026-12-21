@@ -12,8 +12,6 @@ import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.assertions.PlaywrightAssertions;
 import com.microsoft.playwright.options.AriaRole;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,6 +24,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.api.Timeout;
 import pt.ua.kartylicious.e2e.support.DatabaseResetHooks;
 import pt.ua.kartylicious.e2e.support.E2eDatabaseSupport;
+import pt.ua.kartylicious.e2e.support.E2ePaymentSupport;
 
 @Tag("e2e")
 @TestInstance(Lifecycle.PER_CLASS)
@@ -598,14 +597,7 @@ class PaymentSettingsPlaywrightIT {
     try (var page = browser.newPage()) {
       new DatabaseResetHooks().resetFleetState();
       registerAndOpenDashboard(page);
-      var bookingSubmissions = new AtomicInteger();
-      page.onRequest(
-          request -> {
-            if ("POST".equals(request.method())
-                && request.url().endsWith("/api/bookings")) {
-              bookingSubmissions.incrementAndGet();
-            }
-          });
+      var bookingSubmissions = trackBookingSubmissions(page);
 
       attemptReservation(page);
 
@@ -745,14 +737,7 @@ class PaymentSettingsPlaywrightIT {
               route.resume();
             }
           });
-      var bookingSubmissions = new AtomicInteger();
-      page.onRequest(
-          request -> {
-            if ("POST".equals(request.method())
-                && request.url().endsWith("/api/bookings")) {
-              bookingSubmissions.incrementAndGet();
-            }
-          });
+      var bookingSubmissions = trackBookingSubmissions(page);
 
       attemptReservation(page);
 
@@ -901,6 +886,37 @@ class PaymentSettingsPlaywrightIT {
 
   private record SyntheticCard(String number, String expiry, String cvc) {}
 
+  @Test
+  @Timeout(60)
+  @Requirement({"KARTY-42", "BR7"})
+  @XrayTest(summary = "KARTY-42: Payment lookup outage blocks reservation submission")
+  void paymentLookupOutageShowsFeedbackWithoutSubmittingReservation() throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      registerAndOpenDashboard(page);
+      page.route(
+          "**/api/me/payment-method",
+          route -> route.fulfill(new Route.FulfillOptions().setStatus(503)));
+      var submissions = trackBookingSubmissions(page);
+      attemptReservation(page);
+      PlaywrightAssertions.assertThat(
+              page.getByText("Payment service unavailable. Please try again later."))
+          .isVisible();
+      assertThat(submissions.get()).isZero();
+    }
+  }
+
+  private AtomicInteger trackBookingSubmissions(Page page) {
+    var submissions = new AtomicInteger();
+    page.onRequest(
+        request -> {
+          if ("POST".equals(request.method()) && request.url().endsWith("/api/bookings")) {
+            submissions.incrementAndGet();
+          }
+        });
+    return submissions;
+  }
+
   private void attemptReservation(Page page) {
     page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Municipal hubs"))
         .getByRole(AriaRole.BUTTON)
@@ -911,17 +927,7 @@ class PaymentSettingsPlaywrightIT {
             kartCard(page, "K-101")
                 .getByText("Available", new Locator.GetByTextOptions().setExact(true)))
         .isVisible();
-    kartCard(page, "K-101")
-        .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Select kart"))
-        .click();
-    var start =
-        LocalDateTime.now()
-            .plusHours(2)
-            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"));
-    page.getByLabel("Start time").fill(start);
-    page.getByLabel("Duration (minutes)").fill("30");
-    page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm booking"))
-        .click();
+    E2ePaymentSupport.submitReservation(page, "K-101");
   }
 
   private Locator kartCard(Page page, String kartId) {

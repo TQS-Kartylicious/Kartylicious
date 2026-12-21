@@ -137,7 +137,7 @@ public class RideService {
     var rideId = UUID.randomUUID();
     var authorizationId = validReservation == null ? rideId : validReservation.id();
     if (validReservation == null) {
-      rentalPayments.authorize(userId, rideId);
+      rentalPayments.authorize(rentalPayments.requireUsableMethod(userId), rideId);
     }
     var ride =
         new Ride(
