@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -45,7 +46,6 @@ import pt.ua.kartylicious.registration.port.UserAccountRepository;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
-@Requirement("KARTY-42")
 class PaymentMethodPersistenceIT {
   private static final UUID END_USER =
       UUID.fromString("00000000-0000-0000-0000-000000000401");
@@ -87,6 +87,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void getReturnsNoContentWhenTheAccountHasNoSavedCard() throws Exception {
     mockMvc
         .perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
@@ -95,6 +96,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveReturnsCreatedMaskedCardWithIdentityVersionEtagAndNoStore() throws Exception {
     var created =
         mockMvc
@@ -140,6 +142,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void duplicateCreationReturnsConflictAndKeepsOneCard() throws Exception {
     save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
 
@@ -155,10 +158,14 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void rejectsUnauthenticatedAndNonEndUserAccess() throws Exception {
     mockMvc.perform(get("/api/me/payment-method")).andExpect(status().isUnauthorized());
     mockMvc
-        .perform(post("/api/me/payment-method").contentType(MediaType.APPLICATION_JSON).content(cardJson("4242424242424242", 12, 2030, "123")))
+        .perform(
+            post("/api/me/payment-method")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cardJson("4242424242424242", 12, 2030, "123")))
         .andExpect(status().isUnauthorized());
 
     mockMvc
@@ -174,6 +181,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void scopesPaymentMethodsToTheAuthenticatedAccount() throws Exception {
     save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
     save(OTHER_USER, "5555 5555 5555 4444", 11, 2031, "456").andExpect(status().isCreated());
@@ -192,6 +200,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void persistsOnlyMaskedMetadataWithoutSensitiveColumnsOrValues() throws Exception {
     save(END_USER, "4242 4242 4242 4242", 12, 2030, "123").andExpect(status().isCreated());
 
@@ -224,6 +233,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void schemaLinksPaymentMethodsToAccountsWithAForeignKey() {
     var constraints =
         jdbcTemplate.queryForList(
@@ -237,6 +247,27 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
+  void schemaEnforcesOnePaymentMethodPerAccountWithAUniqueConstraint() {
+    var constraints =
+        jdbcTemplate.queryForList(
+            """
+            select tc.constraint_name
+            from information_schema.table_constraints tc
+            join information_schema.key_column_usage kcu
+              on tc.constraint_name = kcu.constraint_name
+             and tc.table_schema = kcu.table_schema
+            where tc.table_name = 'payment_methods'
+              and tc.constraint_type = 'UNIQUE'
+              and kcu.column_name = 'account_id'
+            """,
+            String.class);
+
+    assertThat(constraints).contains("uk_payment_methods_account_id");
+  }
+
+  @Test
+  @Requirement("KARTY-42")
   void reportsTheExpiredIndicatorForACardPastItsExpiryMonth() throws Exception {
     var now = Timestamp.from(Instant.now());
     jdbcTemplate.update(
@@ -255,6 +286,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void rejectsInvalidAndSandboxRejectedCardsWithoutSaving() throws Exception {
     save(END_USER, "4242 4242 4242 4241", 12, 2030, "123")
         .andExpect(status().isBadRequest())
@@ -283,6 +315,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void paymentServiceOutageReturnsServiceUnavailableAndLeavesNoCard() throws Exception {
     doThrow(new PaymentServiceUnavailableException()).when(paymentPort).tokenize(any());
     try {
@@ -298,6 +331,58 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
+  void simulatorOutageReturnsServiceUnavailableAndLeavesNoCard() throws Exception {
+    jdbcTemplate.execute(
+        "alter table simulated_payment_tokens rename to simulated_payment_tokens_outage");
+    try {
+      save(END_USER, "4242 4242 4242 4242", 12, 2030, "123")
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(
+              jsonPath("$.message")
+                  .value("Payment service unavailable. Please try again later."));
+
+      assertThat(count("payment_methods")).isZero();
+    } finally {
+      jdbcTemplate.execute(
+          "alter table simulated_payment_tokens_outage rename to simulated_payment_tokens");
+    }
+    assertThat(count("simulated_payment_tokens")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void tokenizationRollsBackWhenPersistingTheCardFails() throws Exception {
+    jdbcTemplate.execute(
+        """
+        create or replace function reject_payment_method_insert() returns trigger as $$
+        begin
+          raise unique_violation using message = 'forced payment method insert failure';
+        end;
+        $$ language plpgsql
+        """);
+    jdbcTemplate.execute(
+        """
+        create trigger reject_payment_method_insert
+        before insert on payment_methods
+        for each row execute function reject_payment_method_insert()
+        """);
+    try {
+      save(END_USER, "4242 4242 4242 4242", 12, 2030, "123")
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.message").value("A payment method is already saved."));
+    } finally {
+      jdbcTemplate.execute(
+          "drop trigger if exists reject_payment_method_insert on payment_methods");
+      jdbcTemplate.execute("drop function if exists reject_payment_method_insert()");
+    }
+
+    assertThat(count("payment_methods")).isZero();
+    assertThat(count("simulated_payment_tokens")).isZero();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
   void simulatedTokenizationRecognizesTheApprovedSuccessCatalogue() {
     assertThat(paymentPort.tokenize(new CardDetails("4242 4242 4242 4242", 12, 2030, "123")))
         .hasValueSatisfying(
@@ -325,6 +410,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void savesDeclineCatalogueCardsWithTheirFutureOutcome() throws Exception {
     save(END_USER, "4000 0000 0000 9995", 12, 2030, "123")
         .andExpect(status().isCreated())
@@ -353,6 +439,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void simulatedCataloguePreservesDistinctOutcomesAcrossRestarts() {
     var approved = paymentPort.tokenize(
         new CardDetails("4242 4242 4242 4242", 12, 2030, "123")).orElseThrow();
@@ -397,6 +484,7 @@ class PaymentMethodPersistenceIT {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void forcedUserDeclineOverridesAnApprovedTokenOutcome() {
     var approved = paymentPort.tokenize(
         new CardDetails("4242 4242 4242 4242", 12, 2030, "123")).orElseThrow();
@@ -411,8 +499,7 @@ class PaymentMethodPersistenceIT {
     assertThat(count("payment_authorizations")).isZero();
   }
 
-  private org.springframework.test.web.servlet.ResultActions saveRaw(UUID userId, String json)
-      throws Exception {
+  private ResultActions saveRaw(UUID userId, String json) throws Exception {
     return mockMvc.perform(
         post("/api/me/payment-method")
             .header("Authorization", bearer(userId))
@@ -420,7 +507,7 @@ class PaymentMethodPersistenceIT {
             .content(json));
   }
 
-  private org.springframework.test.web.servlet.ResultActions save(
+  private ResultActions save(
       UUID userId, String number, int month, int year, String cvc) throws Exception {
     return mockMvc.perform(
         post("/api/me/payment-method")

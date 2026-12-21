@@ -30,7 +30,6 @@ import pt.ua.kartylicious.registration.UserRole;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @ExtendWith(MockitoExtension.class)
-@Requirement("KARTY-42")
 class PaymentMethodServiceTest {
   private static final Instant NOW = Instant.parse("2026-12-21T10:00:00Z");
   private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
@@ -66,6 +65,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveTokenizesAndStoresOnlyMaskedMetadata() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
@@ -92,6 +92,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveRejectsADuplicateAccountCard() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID))
@@ -106,6 +107,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveRejectsInvalidDetailsBeforeTokenizing() {
     stubLockedAccount();
     var request = new PaymentMethodRequest("4242424242424241", 12, 2030, "123");
@@ -119,6 +121,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveRejectsACardTheSimulatorRefusesToTokenize() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
@@ -132,6 +135,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void savePropagatesAPaymentServiceOutageWithoutSaving() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
@@ -145,6 +149,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void saveTranslatesAUniqueConstraintRaceIntoADuplicateConflict() {
     stubLockedAccount();
     when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
@@ -157,6 +162,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void findReturnsTheSavedMethod() {
     when(repository.findByAccountId(ACCOUNT_ID))
         .thenReturn(Optional.of(existingMethod()));
@@ -165,6 +171,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void toResponseComputesTheExpiredIndicator() {
     var expired = existingMethod();
     var active =
@@ -185,6 +192,7 @@ class PaymentMethodServiceTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void toResponseMarksTheSavedCardExpiredOnceTheUtcMonthEnds() {
     var card =
         new PaymentMethod(

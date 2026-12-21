@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Timeout;
 
 @Tag("e2e")
 @TestInstance(Lifecycle.PER_CLASS)
-@Requirement("KARTY-42")
 class PaymentSettingsPlaywrightIT {
 
   private Playwright playwright;
@@ -46,6 +45,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void unauthenticatedVisitorIsRedirectedToLogin() {
     try (var page = browser.newPage()) {
       page.navigate(baseUrl() + "/settings/payment");
@@ -57,6 +57,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void endUserSavesAndRecognizesTheMaskedCardAfterRefresh() {
     try (var page = browser.newPage()) {
       registerAndOpenDashboard(page);
@@ -100,6 +101,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void cardInputsFormatGroupedDigitsExpiryAndExposeNumericHints() {
     try (var page = browser.newPage()) {
       openPaymentSettings(page);
@@ -124,6 +126,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void invalidDetailsShowFeedbackWithoutSubmittingOrSaving() {
     try (var page = browser.newPage()) {
       var submissions = new AtomicInteger();
@@ -158,6 +161,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void sandboxOutageShowsTemporaryUnavailableFeedbackAndSavesNothing() {
     try (var page = browser.newPage()) {
       page.route(
@@ -194,6 +198,7 @@ class PaymentSettingsPlaywrightIT {
 
   @Test
   @Timeout(60)
+  @Requirement("KARTY-42")
   void savedExpiredCardShowsExpiredIndicator() {
     try (var page = browser.newPage()) {
       page.route(

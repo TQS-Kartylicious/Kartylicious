@@ -13,7 +13,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import pt.ua.kartylicious.bookings.port.CardDetails;
 
-@Requirement("KARTY-42")
 class CardValidatorTest {
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-12-21T10:00:00Z"), ZoneOffset.UTC);
@@ -21,6 +20,7 @@ class CardValidatorTest {
   private final CardValidator validator = new CardValidator(CLOCK);
 
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @ValueSource(
       strings = {
         "4242424242424242",
@@ -35,6 +35,7 @@ class CardValidatorTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void acceptsGroupedNumberWithSpaces() {
     var validated = validator.validate(new CardDetails("4242 4242 4242 4242", 1, 2027, "1234"));
 
@@ -42,6 +43,7 @@ class CardValidatorTest {
   }
 
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @ValueSource(strings = {"4242424242424241", "4242abc4242424242", ""})
   void rejectsInvalidChecksumOrNonNumericNumber(String number) {
     assertThatThrownBy(() -> validator.validate(new CardDetails(number, 12, 2026, "123")))
@@ -50,6 +52,7 @@ class CardValidatorTest {
   }
 
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @CsvSource(
       value = {
         "400000000002, false",
@@ -69,6 +72,7 @@ class CardValidatorTest {
   }
 
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @ValueSource(ints = {-1, 0, 13, 14})
   void rejectsMonthsOutsideOneToTwelve(int month) {
     assertThatThrownBy(
@@ -77,6 +81,7 @@ class CardValidatorTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void rejectsThePreviousMonthAndAcceptsCurrentAndNextMonth() {
     assertThatThrownBy(
             () -> validator.validate(new CardDetails("4242424242424242", 11, 2026, "123")))
@@ -88,6 +93,7 @@ class CardValidatorTest {
   }
 
   @Test
+  @Requirement("KARTY-42")
   void validatesExpiryAgainstTheCurrentMonthInUtc() {
     var endOfYearUtc =
         new CardValidator(
@@ -102,7 +108,27 @@ class CardValidatorTest {
         .isNotNull();
   }
 
+  @Test
+  @Requirement("KARTY-42")
+  void enforcesTheFourDigitExpiryYearBoundary() {
+    var year1000 =
+        new CardValidator(
+            Clock.fixed(Instant.parse("1000-12-21T10:00:00Z"), ZoneOffset.UTC));
+
+    assertThat(year1000.validate(new CardDetails("4242424242424242", 12, 1000, "123")))
+        .isNotNull();
+    assertThatThrownBy(
+            () -> year1000.validate(new CardDetails("4242424242424242", 12, 999, "123")))
+        .isInstanceOf(InvalidCardDetailsException.class);
+    assertThat(validator.validate(new CardDetails("4242424242424242", 12, 9999, "123")))
+        .isNotNull();
+    assertThatThrownBy(
+            () -> validator.validate(new CardDetails("4242424242424242", 12, 10000, "123")))
+        .isInstanceOf(InvalidCardDetailsException.class);
+  }
+
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @ValueSource(strings = {"", "12", "12345", "12a", "12 3"})
   void rejectsInvalidCvc(String cvc) {
     assertThatThrownBy(
@@ -111,12 +137,14 @@ class CardValidatorTest {
   }
 
   @ParameterizedTest
+  @Requirement("KARTY-42")
   @ValueSource(strings = {"123", "1234"})
   void acceptsThreeOrFourDigitCvc(String cvc) {
     assertThat(validator.validate(new CardDetails("4242424242424242", 12, 2027, cvc))).isNotNull();
   }
 
   @Test
+  @Requirement("KARTY-42")
   void rejectsMissingFields() {
     assertThatThrownBy(() -> validator.validate(null))
         .isInstanceOf(InvalidCardDetailsException.class);
