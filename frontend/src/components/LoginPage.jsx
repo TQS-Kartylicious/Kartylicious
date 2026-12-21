@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthContext.jsx'
-import Brand from './Brand.jsx'
+import { navigate } from '../navigation.js'
+import Brand, { KartIllustration } from './Brand.jsx'
+import KartRideTransition from './KartRideTransition.jsx'
 
 function LoginPage() {
   const { login } = useAuth()
@@ -9,6 +11,7 @@ function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [destination, setDestination] = useState('')
 
   function validate() {
     const errors = {}
@@ -31,9 +34,8 @@ function LoginPage() {
         setFormError(result.body?.message || 'Incorrect email or password.')
         return
       }
-      const destination = result.user?.role === 'ADMIN' ? '/admin/users' : '/dashboard'
-      window.history.pushState({}, '', destination)
-      window.dispatchEvent(new PopStateEvent('popstate'))
+      const isAdmin = result.user?.role === 'ADMIN'
+      setDestination(isAdmin ? '/admin/users' : '/dashboard')
     } catch {
       setFormError('We could not connect to Kartylicious. Please try again.')
     } finally {
@@ -41,28 +43,40 @@ function LoginPage() {
     }
   }
 
+  const isBusy = isSubmitting || Boolean(destination)
+
   return (
-    <div className="page-shell">
-      <header className="site-header">
-        <Brand />
-        <span className="header-note">
-          <span className="header-note__dot" aria-hidden="true" />
-          Log in
-        </span>
-      </header>
-      <main className="registration-layout">
-        <section className="editorial-panel" aria-labelledby="editorial-title">
-          <div className="editorial-copy">
-            <h1 id="editorial-title">Kartylicious</h1>
-            <p className="editorial-description">A <em>delicious</em> ride</p>
-          </div>
-        </section>
-        <section className="registration-card" aria-labelledby="login-title">
-          <div className="card-heading">
-            <p className="eyebrow">WELCOME BACK</p>
+    <>
+      <div className="auth-shell">
+      <aside className="auth-hero">
+        <div className="auth-hero__top">
+          <Brand tone="light" />
+        </div>
+        <div className="auth-hero__body">
+          <p className="eyebrow eyebrow--light">WELCOME BACK</p>
+          <h1>Hop in. Your city is waiting.</h1>
+          <p className="auth-hero__copy">
+            Book a comfortable electric mini-kart at a hub near you and make the everyday
+            trip a little more delicious.
+          </p>
+          <ul className="auth-hero__points">
+            <li>Hub-to-hub rentals across the city</li>
+            <li>Live battery and availability</li>
+            <li>Simple, transparent trip fares</li>
+          </ul>
+        </div>
+        <KartIllustration />
+      </aside>
+
+      <main className="auth-panel">
+        <section className="auth-card" aria-labelledby="login-title">
+          <div className="auth-card__heading">
+            <p className="eyebrow">YOUR ACCOUNT</p>
             <h2 id="login-title">Log in</h2>
+            <p className="auth-card__intro">Use the email and password you registered with.</p>
           </div>
-          <form className="registration-form" noValidate onSubmit={submit}>
+
+          <form className="form-stack" noValidate onSubmit={submit}>
             <div className="form-field">
               <label htmlFor="email">Email</label>
               <input
@@ -85,6 +99,7 @@ function LoginPage() {
                 </p>
               )}
             </div>
+
             <div className="form-field">
               <label htmlFor="password">Password</label>
               <input
@@ -107,17 +122,35 @@ function LoginPage() {
                 </p>
               )}
             </div>
-            {formError && <p className="form-error" role="alert">{formError}</p>}
-            <button className="submit-button" disabled={isSubmitting} type="submit">
-              {isSubmitting ? 'Logging in…' : 'Log in'}
+
+            {formError && (
+              <p className="alert alert--error" role="alert">
+                {formError}
+              </p>
+            )}
+
+            <button className="btn btn--primary btn--full" disabled={isBusy} type="submit">
+              {isBusy ? 'Logging in…' : 'Log in'}
             </button>
-            <p className="role-note">
-              New here? <a href="/register">Create an account</a>
+
+            <p className="auth-switch">
+              New to Kartylicious? <a href="/register">Create an account</a>
             </p>
           </form>
         </section>
       </main>
     </div>
+    {destination && (
+      <KartRideTransition
+        message={
+          destination === '/admin/users'
+            ? 'All aboard! Taking you to the admin console…'
+            : 'All aboard! Taking you to your dashboard…'
+        }
+        onComplete={() => navigate(destination)}
+      />
+    )}
+    </>
   )
 }
 
