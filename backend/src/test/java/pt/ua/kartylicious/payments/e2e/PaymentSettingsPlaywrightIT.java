@@ -843,6 +843,38 @@ class PaymentSettingsPlaywrightIT {
     }
   }
 
+  @Test
+  @Timeout(60)
+  @Requirement("KARTY-42")
+  void staleTabCannotRemoveTheCardUpdatedInAnotherTab() {
+    try (var context = browser.newContext()) {
+      var page = context.newPage();
+      openPaymentSettings(page);
+      saveCard(page, "4242 4242 4242 4242", "12/30", "123");
+      // Opening from the signed-in tab copies its session storage, as duplicating a tab does.
+      var stale = page.waitForPopup(() -> page.evaluate("() => { window.open(location.href) }"));
+      PlaywrightAssertions.assertThat(stale.getByText("Visa •••• 4242")).isVisible();
+      stale.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
+          .click();
+
+      var update = page.getByRole(AriaRole.BUTTON,
+          new Page.GetByRoleOptions().setName("Update payment method"));
+      update.click();
+      page.getByLabel("Card number").fill("5555 5555 5555 4444");
+      page.getByLabel("Expiry date").fill("11/31");
+      page.getByLabel("CVC").fill("456");
+      update.click();
+      PlaywrightAssertions.assertThat(page.getByText("Mastercard •••• 4444")).isVisible();
+
+      stale.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
+          .click();
+      PlaywrightAssertions.assertThat(stale.getByText(
+          "Your payment method has changed. Please refresh and try again.")).isVisible();
+      stale.reload();
+      PlaywrightAssertions.assertThat(stale.getByText("Mastercard •••• 4444")).isVisible();
+    }
+  }
+
   private void saveCard(Page page, String number, String expiry, String cvc) {
     page.getByLabel("Card number").fill(number);
     page.getByLabel("Expiry date").fill(expiry);

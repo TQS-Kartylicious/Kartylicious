@@ -116,6 +116,18 @@ from the JWT, never a request-supplied user ID.
   `{"message":"Your payment method has changed. Please refresh and try again."}`.
 - Missing or invalid authentication returns `401`; other roles return `403`.
 
+### Concurrent payment operations (KARTY-42)
+
+Card writes, reservations and Immediate Ride creation lock the account first.
+Two simultaneous saves leave one card (`201`, then `409`). With the same ETag,
+only the first update or removal succeeds. On `412`, refresh Payment Settings
+and review the current card before retrying. Replacement retires the previous
+simulator token in the same transaction.
+
+If removal commits first, a new rental returns `402` without a hold. If the
+rental commits first, removal leaves its original deposit available for capture
+or release. A rolled-back rental leaves neither a hold nor a kart allocation.
+
 ### Reservation payment eligibility
 
 `POST /api/bookings` requires a saved payment method. Before checking kart

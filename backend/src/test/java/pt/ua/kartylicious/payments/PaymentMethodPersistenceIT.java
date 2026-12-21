@@ -2,11 +2,13 @@ package pt.ua.kartylicious.payments;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -20,8 +22,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -35,6 +42,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -72,6 +80,12 @@ class PaymentMethodPersistenceIT {
   @Autowired private UserAccountRepository userAccountRepository;
   @Autowired private PaymentMethodRepository paymentMethodRepository;
   @MockitoSpyBean private PaymentPort paymentPort;
+  private final TransactionTemplate transactions;
+
+  @Autowired
+  PaymentMethodPersistenceIT(TransactionTemplate transactions) {
+    this.transactions = transactions;
+  }
 
   @DynamicPropertySource
   static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
@@ -89,6 +103,7 @@ class PaymentMethodPersistenceIT {
     jdbcTemplate.update("delete from payment_methods");
     jdbcTemplate.update("delete from rides");
     jdbcTemplate.update("delete from bookings");
+    jdbcTemplate.update("update karts set status = 'AVAILABLE', locked = true where id = 'K-101'");
     saveAccount(END_USER, "payment-end-user", UserRole.END_USER);
     saveAccount(OTHER_USER, "payment-other-user", UserRole.END_USER);
     saveAccount(OPERATOR, "payment-operator", UserRole.OPERATOR);
@@ -962,6 +977,139 @@ class PaymentMethodPersistenceIT {
         .isInstanceOf(PaymentMethodConflictException.class);
 
     assertThat(paymentMethodRepository.findByAccountId(END_USER)).isPresent();
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  void concurrentCreationKeepsOnlyTheFirstCard() throws Exception {
+    race(
+            () -> save(END_USER, "4242424242424242", 12, 2030, "123").andExpect(status().isCreated()),
+            () -> save(END_USER, "5555555555554444", 11, 2031, "456"))
+        .andExpect(status().isConflict());
+    assertOnlyCard("4242");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Requirement("KARTY-42")
+  void concurrentUpdateRejectsStaleRemovalOrReplacement(boolean remove) throws Exception {
+    var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
+    race(
+            () -> replace(END_USER, tag, "5555555555554444", 11, 2031, "456").andExpect(status().isOk()),
+            () -> remove ? deleteCard(END_USER, tag)
+                : replace(END_USER, tag, "4242424242424242", 12, 2032, "123"))
+        .andExpect(status().isPreconditionFailed())
+        .andExpect(jsonPath("$.message")
+            .value("Your payment method has changed. Please refresh and try again."));
+    assertOnlyCard("4444");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"bookings", "rides"})
+  @Requirement("KARTY-42")
+  void removalFirstBlocksConcurrentRentalWithoutLeavingAHold(String rental) throws Exception {
+    var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
+    race(() -> deleteCard(END_USER, tag).andExpect(status().isNoContent()), () -> rent(rental))
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+    assertNoRental();
+    assertThat(count("payment_methods")).isZero();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"bookings", "rides"})
+  @Requirement("KARTY-42")
+  void rentalFirstSettlesOriginalHoldAfterConcurrentRemoval(String rental) throws Exception {
+    var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
+    race(() -> rent(rental).andExpect(status().isOk()), () -> deleteCard(END_USER, tag))
+        .andExpect(status().isNoContent());
+    assertThat(count("payment_methods")).isZero();
+    var hold = jdbcTemplate.queryForObject(
+        "select operation_id from payment_authorizations where status = 'AUTHORIZED'", UUID.class);
+    if (rental.equals("bookings")) {
+      jdbcTemplate.update("update bookings set starts_at = now() - interval '1 minute' where id = ?",
+          hold);
+      postRental("rides", "\"bookingId\":\"" + hold + "\",").andExpect(status().isOk());
+    }
+    var ride = jdbcTemplate.queryForObject("select id from rides", UUID.class);
+    jdbcTemplate.update("""
+        update karts set telemetry_hub_id = 'central-square', telemetry_recorded_at = now()
+        where id = 'K-101'
+        """);
+    mockMvc.perform(patch("/api/rides/{id}", ride).header("Authorization", bearer(END_USER))
+            .contentType(MediaType.APPLICATION_JSON).content("{\"hubId\":\"central-square\"}"))
+        .andExpect(status().isOk());
+    assertThat(count("payment_authorizations")).isOne();
+    assertThat(jdbcTemplate.queryForObject(
+        "select authorization_id from payment_settlements where ride_id = ?", UUID.class, ride))
+        .isEqualTo(hold);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"bookings", "rides"})
+  @Requirement("KARTY-42")
+  void rollbackAfterAuthorizationRestoresAvailabilityAndCard(String rental) throws Exception {
+    createCard(END_USER, "4242424242424242", 12, 2030, "123");
+    transactions.executeWithoutResult(tx -> {
+      try {
+        rent(rental).andExpect(status().isOk());
+      } catch (Exception failure) {
+        throw new AssertionError(failure);
+      }
+      assertThat(count("payment_authorizations")).isOne();
+      tx.setRollbackOnly();
+    });
+    assertNoRental();
+    assertOnlyCard("4242");
+  }
+
+  private void assertNoRental() {
+    assertThat(count("bookings")).isZero();
+    assertThat(count("rides")).isZero();
+    assertThat(count("payment_authorizations")).isZero();
+    assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isOne();
+  }
+
+  private ResultActions rent(String rental) throws Exception {
+    var start = Instant.now().plusSeconds(3600);
+    return postRental(rental, rental.equals("bookings")
+        ? "\"startsAt\":\"%s\",\"endsAt\":\"%s\",".formatted(start, start.plusSeconds(1800)) : "");
+  }
+
+  private ResultActions postRental(String rental, String fields) throws Exception {
+    return mockMvc.perform(post("/api/" + rental).header("Authorization", bearer(END_USER))
+        .contentType(MediaType.APPLICATION_JSON).content("""
+            {%s"hubId":"central-square","kartId":"K-101"}
+            """.formatted(fields)));
+  }
+
+  private void assertOnlyCard(String digits) throws Exception {
+    mockMvc.perform(get("/api/me/payment-method").header("Authorization", bearer(END_USER)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.lastFourDigits").value(digits));
+    assertThat(count("payment_methods")).isOne();
+    assertThat(count("simulated_payment_tokens")).isOne();
+  }
+
+  // Hold the winner's transaction open until PostgreSQL confirms the other request is blocked.
+  private ResultActions race(Callable<ResultActions> first, Callable<ResultActions> second)
+      throws Exception {
+    try (var worker = Executors.newSingleThreadExecutor()) {
+      var pending = transactions.execute(tx -> {
+        try {
+          first.call();
+        } catch (Exception failure) {
+          throw new AssertionError(failure);
+        }
+        var result = worker.submit(second);
+        await().pollInSameThread().until(() -> jdbcTemplate.queryForObject("""
+            select exists (select from pg_stat_activity
+              where pg_backend_pid() = any(pg_blocking_pids(pid)))
+            """, Boolean.class));
+        return result;
+      });
+      return pending.get(10, TimeUnit.SECONDS);
+    }
   }
 
   private ResultActions deleteCard(UUID userId, String etag) throws Exception {
