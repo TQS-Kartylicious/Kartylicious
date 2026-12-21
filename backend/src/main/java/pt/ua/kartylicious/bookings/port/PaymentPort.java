@@ -9,8 +9,6 @@ public interface PaymentPort {
 
   void removeToken(String paymentToken);
 
-  boolean authorizeSecurityDeposit(UUID userId, UUID operationId);
-
   DepositAuthorizationOutcome authorizeSecurityDeposit(
       UUID userId, UUID operationId, String paymentToken);
 

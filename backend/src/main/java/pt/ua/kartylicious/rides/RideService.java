@@ -127,8 +127,9 @@ public class RideService {
       throw new RideKartUnavailableException();
     }
 
-    if (validReservation != null && !paymentPort.hasAuthorizedDeposit(userId, validReservation.id())) {
-      throw new RideDepositAuthorizationException(false);
+    if (validReservation != null
+        && !rentalPayments.hasAuthorizedDeposit(userId, validReservation.id())) {
+      throw new InvalidReservationDepositException();
     }
     if (!hubRepository.startKart(request.hubId(), request.kartId(), expectedStatus)) {
       throw new RideKartUnavailableException();

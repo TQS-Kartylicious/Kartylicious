@@ -22,6 +22,14 @@ public class RentalPaymentService {
     this.clock = clock;
   }
 
+  public boolean hasAuthorizedDeposit(UUID accountId, UUID reservationId) {
+    try {
+      return paymentPort.hasAuthorizedDeposit(accountId, reservationId);
+    } catch (DataAccessException exception) {
+      throw new PaymentServiceUnavailableException(exception);
+    }
+  }
+
   public String requireUsableToken(UUID accountId) {
     final PaymentMethod method;
     try {

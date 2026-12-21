@@ -7,6 +7,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -51,7 +53,6 @@ class RentalPaymentServiceTest {
     service.authorize(ACCOUNT, OPERATION);
 
     verify(paymentPort).authorizeSecurityDeposit(ACCOUNT, OPERATION, "tok_saved");
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
   }
 
   @Test
@@ -132,6 +133,18 @@ class RentalPaymentServiceTest {
         .isInstanceOf(PaymentServiceUnavailableException.class)
         .hasMessage("Payment service unavailable. Please try again later.");
     verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+  }
+
+  @Test
+  @Requirement("KARTY-42")
+  @XrayTest(summary = "KARTY-42: Deposit lookup outage maps to service unavailable")
+  void mapsAuthorizedDepositLookupOutageToServiceUnavailable() {
+    when(paymentPort.hasAuthorizedDeposit(ACCOUNT, OPERATION))
+        .thenThrow(new DataAccessResourceFailureException("synthetic outage"));
+
+    assertThatThrownBy(() -> service.hasAuthorizedDeposit(ACCOUNT, OPERATION))
+        .isInstanceOf(PaymentServiceUnavailableException.class)
+        .hasMessage("Payment service unavailable. Please try again later.");
   }
 
   private PaymentMethod method(int expiryMonth, int expiryYear) {

@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -314,11 +315,13 @@ class BookingPersistenceIT {
 
   @Test
   @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Missing card blocks a new reservation")
   void missingPaymentMethodBlocksBookingWithoutCallingTheGateway() throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_MISSING"))
         .andExpect(jsonPath("$.message").value("Add a payment method first."));
 
     assertThatCount("bookings", 0);
@@ -329,12 +332,14 @@ class BookingPersistenceIT {
 
   @Test
   @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Expired card blocks a new reservation")
   void expiredPaymentMethodBlocksBookingWithoutCallingTheGateway() throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
     SyntheticPaymentFixtures.saveExpired(jdbcTemplate, FIRST_USER_ID);
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_EXPIRED"))
         .andExpect(
             jsonPath("$.message").value("Your payment method has expired. Update it first."));
 
@@ -348,6 +353,7 @@ class BookingPersistenceIT {
   @ParameterizedTest
   @ValueSource(strings = { "INSUFFICIENT_FUNDS", "DECLINED" })
   @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Declined card blocks a reservation and remains saved")
   void declinedPaymentMethodKeepsTheSavedCardAndCreatesNoBookingOrHold(String outcome)
       throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
@@ -355,6 +361,7 @@ class BookingPersistenceIT {
 
     postBooking(bearer(endUserToken(FIRST_USER_ID, "END_USER")), FIRST_KART_ID, 10, 20)
         .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
         .andExpect(jsonPath("$.message").value("Update your payment method"));
 
     assertThatCount("bookings", 0);
@@ -366,6 +373,7 @@ class BookingPersistenceIT {
 
   @Test
   @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Updating a declined card enables manual retry")
   void updatingDeclinedCardAllowsManualBookingRecovery() throws Exception {
     SyntheticPaymentFixtures.delete(jdbcTemplate, FIRST_USER_ID);
     SyntheticPaymentFixtures.saveDeclined(jdbcTemplate, FIRST_USER_ID, "DECLINED");
@@ -389,6 +397,7 @@ class BookingPersistenceIT {
 
   @Test
   @Requirement({ "KARTY-42", "BR7" })
+  @XrayTest(summary = "KARTY-42: Payment outage returns service unavailable")
   void paymentOutageRollsBackReservationAndReturnsServiceUnavailable() throws Exception {
     doThrow(new PaymentServiceUnavailableException())
         .when(paymentPort)

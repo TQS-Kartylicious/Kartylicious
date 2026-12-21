@@ -50,19 +50,19 @@ public class PaymentMethodExceptionHandler {
   @ExceptionHandler(MissingPaymentMethodException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
   public ResponseEntity<Map<String, String>> missing(MissingPaymentMethodException exception) {
-    return paymentRequired(exception.getMessage());
+    return paymentRequired("PAYMENT_METHOD_MISSING", exception.getMessage());
   }
 
   @ExceptionHandler(ExpiredPaymentMethodException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
   public ResponseEntity<Map<String, String>> expired(ExpiredPaymentMethodException exception) {
-    return paymentRequired(exception.getMessage());
+    return paymentRequired("PAYMENT_METHOD_EXPIRED", exception.getMessage());
   }
 
   @ExceptionHandler(PaymentDeclinedException.class)
   @ResponseStatus(HttpStatus.PAYMENT_REQUIRED)
   public ResponseEntity<Map<String, String>> declined(PaymentDeclinedException exception) {
-    return paymentRequired(exception.getMessage());
+    return paymentRequired("PAYMENT_DECLINED", exception.getMessage());
   }
 
   @ExceptionHandler(PaymentServiceUnavailableException.class)
@@ -74,9 +74,9 @@ public class PaymentMethodExceptionHandler {
         .body(Map.of("message", exception.getMessage()));
   }
 
-  private ResponseEntity<Map<String, String>> paymentRequired(String message) {
+  private ResponseEntity<Map<String, String>> paymentRequired(String code, String message) {
     return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED)
         .cacheControl(CacheControl.noStore())
-        .body(Map.of("message", message));
+        .body(Map.of("code", code, "message", message));
   }
 }

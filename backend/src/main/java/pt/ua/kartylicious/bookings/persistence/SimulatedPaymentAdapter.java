@@ -102,17 +102,6 @@ public class SimulatedPaymentAdapter implements PaymentPort {
   }
 
   @Override
-  public boolean authorizeSecurityDeposit(UUID userId, UUID operationId) {
-    if (userId == null || operationId == null) {
-      return false;
-    }
-    if (!userId.equals(declineUserId)) {
-      insertAuthorization(userId, operationId);
-    }
-    return hasAuthorizedDeposit(userId, operationId);
-  }
-
-  @Override
   public DepositAuthorizationOutcome authorizeSecurityDeposit(
       UUID userId, UUID operationId, String paymentToken) {
     if (userId == null || operationId == null || paymentToken == null) {

@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -28,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -981,9 +983,12 @@ class PaymentMethodPersistenceIT {
 
   @Test
   @Requirement("KARTY-42")
+  @XrayTest(summary = "KARTY-42: Concurrent creation stores only the first card")
   void concurrentCreationKeepsOnlyTheFirstCard() throws Exception {
     race(
-            () -> save(END_USER, "4242424242424242", 12, 2030, "123").andExpect(status().isCreated()),
+            () ->
+                save(END_USER, "4242424242424242", 12, 2030, "123")
+                    .andExpect(status().isCreated()),
             () -> save(END_USER, "5555555555554444", 11, 2031, "456"))
         .andExpect(status().isConflict());
     assertOnlyCard("4242");
@@ -992,10 +997,13 @@ class PaymentMethodPersistenceIT {
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   @Requirement("KARTY-42")
+  @XrayTest(summary = "KARTY-42: Concurrent updates reject stale mutations")
   void concurrentUpdateRejectsStaleRemovalOrReplacement(boolean remove) throws Exception {
     var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
     race(
-            () -> replace(END_USER, tag, "5555555555554444", 11, 2031, "456").andExpect(status().isOk()),
+            () ->
+                replace(END_USER, tag, "5555555555554444", 11, 2031, "456")
+                    .andExpect(status().isOk()),
             () -> remove ? deleteCard(END_USER, tag)
                 : replace(END_USER, tag, "4242424242424242", 12, 2032, "123"))
         .andExpect(status().isPreconditionFailed())
@@ -1005,31 +1013,35 @@ class PaymentMethodPersistenceIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"bookings", "rides"})
+  @EnumSource(RentalType.class)
   @Requirement("KARTY-42")
-  void removalFirstBlocksConcurrentRentalWithoutLeavingAHold(String rental) throws Exception {
+  @XrayTest(summary = "KARTY-42: Removal first blocks a concurrent rental")
+  void removalFirstBlocksConcurrentRentalWithoutLeavingAHold(RentalType rental) throws Exception {
     var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
     race(() -> deleteCard(END_USER, tag).andExpect(status().isNoContent()), () -> rent(rental))
         .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.code").value("PAYMENT_METHOD_MISSING"))
         .andExpect(jsonPath("$.message").value("Add a payment method first."));
     assertNoRental();
     assertThat(count("payment_methods")).isZero();
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"bookings", "rides"})
+  @EnumSource(RentalType.class)
   @Requirement("KARTY-42")
-  void rentalFirstSettlesOriginalHoldAfterConcurrentRemoval(String rental) throws Exception {
+  @XrayTest(summary = "KARTY-42: Rental first settles its original hold")
+  void rentalFirstSettlesOriginalHoldAfterConcurrentRemoval(RentalType rental) throws Exception {
     var tag = createCard(END_USER, "4242424242424242", 12, 2030, "123");
     race(() -> rent(rental).andExpect(status().isOk()), () -> deleteCard(END_USER, tag))
         .andExpect(status().isNoContent());
     assertThat(count("payment_methods")).isZero();
     var hold = jdbcTemplate.queryForObject(
         "select operation_id from payment_authorizations where status = 'AUTHORIZED'", UUID.class);
-    if (rental.equals("bookings")) {
-      jdbcTemplate.update("update bookings set starts_at = now() - interval '1 minute' where id = ?",
-          hold);
-      postRental("rides", "\"bookingId\":\"" + hold + "\",").andExpect(status().isOk());
+    if (rental.requiresPickup()) {
+      jdbcTemplate.update(
+          "update bookings set starts_at = now() - interval '1 minute' where id = ?", hold);
+      postRental(RentalType.IMMEDIATE_RIDE, "\"bookingId\":\"" + hold + "\",")
+          .andExpect(status().isOk());
     }
     var ride = jdbcTemplate.queryForObject("select id from rides", UUID.class);
     jdbcTemplate.update("""
@@ -1046,9 +1058,10 @@ class PaymentMethodPersistenceIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"bookings", "rides"})
+  @EnumSource(RentalType.class)
   @Requirement("KARTY-42")
-  void rollbackAfterAuthorizationRestoresAvailabilityAndCard(String rental) throws Exception {
+  @XrayTest(summary = "KARTY-42: Rental rollback restores availability and card")
+  void rollbackAfterAuthorizationRestoresAvailabilityAndCard(RentalType rental) throws Exception {
     createCard(END_USER, "4242424242424242", 12, 2030, "123");
     transactions.executeWithoutResult(tx -> {
       try {
@@ -1070,17 +1083,40 @@ class PaymentMethodPersistenceIT {
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isOne();
   }
 
-  private ResultActions rent(String rental) throws Exception {
+  private ResultActions rent(RentalType rental) throws Exception {
     var start = Instant.now().plusSeconds(3600);
-    return postRental(rental, rental.equals("bookings")
+    return postRental(rental, rental.requiresPickup()
         ? "\"startsAt\":\"%s\",\"endsAt\":\"%s\",".formatted(start, start.plusSeconds(1800)) : "");
   }
 
-  private ResultActions postRental(String rental, String fields) throws Exception {
-    return mockMvc.perform(post("/api/" + rental).header("Authorization", bearer(END_USER))
-        .contentType(MediaType.APPLICATION_JSON).content("""
+  private ResultActions postRental(RentalType rental, String fields) throws Exception {
+    return mockMvc.perform(post("/api/" + rental.endpoint())
+        .header("Authorization", bearer(END_USER))
+        .contentType(MediaType.APPLICATION_JSON)
+        .content("""
             {%s"hubId":"central-square","kartId":"K-101"}
             """.formatted(fields)));
+  }
+
+  private enum RentalType {
+    BOOKING("bookings", true),
+    IMMEDIATE_RIDE("rides", false);
+
+    private final String endpoint;
+    private final boolean requiresPickup;
+
+    RentalType(String endpoint, boolean requiresPickup) {
+      this.endpoint = endpoint;
+      this.requiresPickup = requiresPickup;
+    }
+
+    private String endpoint() {
+      return endpoint;
+    }
+
+    private boolean requiresPickup() {
+      return requiresPickup;
+    }
   }
 
   private void assertOnlyCard(String digits) throws Exception {

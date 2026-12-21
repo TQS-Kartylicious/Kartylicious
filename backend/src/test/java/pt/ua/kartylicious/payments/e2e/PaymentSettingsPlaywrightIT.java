@@ -3,6 +3,7 @@ package pt.ua.kartylicious.payments.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Locator;
@@ -775,6 +776,7 @@ class PaymentSettingsPlaywrightIT {
   @Test
   @Timeout(90)
   @Requirement({"KARTY-42", "BR7"})
+  @XrayTest(summary = "KARTY-42: Immediate ride retry is manual after card replacement")
   void immediateRideRequiresManualRetryAfterReplacingDeclinedCard() throws Exception {
     try (var page = browser.newPage()) {
       new DatabaseResetHooks().resetFleetState();
@@ -786,23 +788,26 @@ class PaymentSettingsPlaywrightIT {
           attempts.incrementAndGet();
         }
       });
-      var back = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"));
-      var hub = page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Municipal hubs"))
-          .getByRole(AriaRole.BUTTON).filter(new Locator.FilterOptions().setHasText("Central Square"));
-      var start = kartCard(page, "K-101").getByRole(AriaRole.BUTTON,
-          new Locator.GetByRoleOptions().setName("Start Ride"));
+      var back =
+          page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"));
+      var hub =
+          page.getByRole(
+                  AriaRole.NAVIGATION,
+                  new Page.GetByRoleOptions().setName("Municipal hubs"))
+              .getByRole(AriaRole.BUTTON)
+              .filter(new Locator.FilterOptions().setHasText("Central Square"));
+      var start =
+          kartCard(page, "K-101")
+              .getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Start Ride"));
       back.click();
       hub.click();
       start.click();
       PlaywrightAssertions.assertThat(page.getByText("Update your payment method")).isVisible();
-      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Go to Payment Settings")).click();
-      var update = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"));
-      update.click();
-      page.getByLabel("Card number").fill("4242 4242 4242 4242");
-      page.getByLabel("Expiry date").fill("12/34");
-      page.getByLabel("CVC").fill("123");
-      update.click();
-      PlaywrightAssertions.assertThat(page.getByText("Payment method updated.")).isVisible();
+      page.getByRole(
+              AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Go to Payment Settings"))
+          .click();
+      replaceCard(page, new SyntheticCard("4242 4242 4242 4242", "12/34", "123"));
       back.click();
       hub.click();
       PlaywrightAssertions.assertThat(start).isEnabled();
@@ -817,6 +822,7 @@ class PaymentSettingsPlaywrightIT {
   @Test
   @Requirement("KARTY-42")
   @Timeout(60)
+  @XrayTest(summary = "KARTY-42: Reserved ride starts after card removal")
   void reservedRideStartsAfterRemovingTheCard() throws Exception {
     try (var page = browser.newPage()) {
       new DatabaseResetHooks().resetFleetState();
@@ -846,6 +852,7 @@ class PaymentSettingsPlaywrightIT {
   @Test
   @Timeout(60)
   @Requirement("KARTY-42")
+  @XrayTest(summary = "KARTY-42: Stale tab cannot remove an updated card")
   void staleTabCannotRemoveTheCardUpdatedInAnotherTab() {
     try (var context = browser.newContext()) {
       var page = context.newPage();
@@ -857,13 +864,7 @@ class PaymentSettingsPlaywrightIT {
       stale.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove payment method"))
           .click();
 
-      var update = page.getByRole(AriaRole.BUTTON,
-          new Page.GetByRoleOptions().setName("Update payment method"));
-      update.click();
-      page.getByLabel("Card number").fill("5555 5555 5555 4444");
-      page.getByLabel("Expiry date").fill("11/31");
-      page.getByLabel("CVC").fill("456");
-      update.click();
+      replaceCard(page, new SyntheticCard("5555 5555 5555 4444", "11/31", "456"));
       PlaywrightAssertions.assertThat(page.getByText("Mastercard •••• 4444")).isVisible();
 
       stale.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Remove").setExact(true))
@@ -885,6 +886,20 @@ class PaymentSettingsPlaywrightIT {
             page.getByText("Payment method saved.", new Page.GetByTextOptions().setExact(true)))
         .isVisible();
   }
+
+  private void replaceCard(Page page, SyntheticCard card) {
+    var update =
+        page.getByRole(
+            AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"));
+    update.click();
+    page.getByLabel("Card number").fill(card.number());
+    page.getByLabel("Expiry date").fill(card.expiry());
+    page.getByLabel("CVC").fill(card.cvc());
+    update.click();
+    PlaywrightAssertions.assertThat(page.getByText("Payment method updated.")).isVisible();
+  }
+
+  private record SyntheticCard(String number, String expiry, String cvc) {}
 
   private void attemptReservation(Page page) {
     page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Municipal hubs"))

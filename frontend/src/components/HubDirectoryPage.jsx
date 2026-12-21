@@ -81,7 +81,7 @@ function HubDirectoryPage() {
     setHubs(await getHubs(token))
   }
 
-  async function hasUsableCard() {
+  async function checkCardAndShowProblem() {
     setCardProblem('')
     const { method } = await getPaymentMethod(token)
     if (method && !method.expired) return true
@@ -94,7 +94,7 @@ function HubDirectoryPage() {
     setIsStartingRide(true)
     setRideError('')
     try {
-      if (!bookingId && !(await hasUsableCard())) return
+      if (!bookingId && !(await checkCardAndShowProblem())) return
       const result = await startRide({ hubId, kartId, bookingId }, token)
       setRide(result)
       if (bookingId) {
@@ -167,7 +167,7 @@ function HubDirectoryPage() {
     const start = new Date(startsAt)
     const end = new Date(start.getTime() + Number(duration) * 60 * 1000)
     try {
-      if (!(await hasUsableCard())) return
+      if (!(await checkCardAndShowProblem())) return
       const result = await createBooking(
         {
           hubId: selectedHubId,

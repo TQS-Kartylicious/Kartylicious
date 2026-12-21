@@ -23,6 +23,7 @@ export async function startRide(request, token) {
   if (!response.ok) {
     const error = new Error(body.message || 'We could not start this ride.')
     error.status = response.status
+    error.code = body.code
     throw error
   }
   return body

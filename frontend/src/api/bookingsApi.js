@@ -10,6 +10,7 @@ export async function createBooking(request, token) {
   if (!response.ok) {
     const error = new Error(body.message || 'We could not confirm this booking.')
     error.status = response.status
+    error.code = body.code
     throw error
   }
   return body

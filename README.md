@@ -132,14 +132,14 @@ or release. A rolled-back rental leaves neither a hold nor a kart allocation.
 
 `POST /api/bookings` requires a saved payment method. Before checking kart
 availability or calling the payment gateway, the backend reads the saved card:
-a missing card returns `402` with `{"message":"Add a payment method first."}`
+a missing card returns `402` with `{"code":"PAYMENT_METHOD_MISSING","message":"Add a payment method first."}`
 and an expired card returns `402` with
-`{"message":"Your payment method has expired. Update it first."}`. Neither
+`{"code":"PAYMENT_METHOD_EXPIRED","message":"Your payment method has expired. Update it first."}`. Neither
 case changes kart status or creates a booking or hold.
 
 With an eligible card, the backend authorizes the simulated deposit using the
 saved token. A decline or insufficient funds returns `402` with
-`{"message":"Update your payment method"}`; the saved card is kept. A gateway
+`{"code":"PAYMENT_DECLINED","message":"Update your payment method"}`; the saved card is kept. A gateway
 outage returns `503` with
 `{"message":"Payment service unavailable. Please try again later."}`. Both
 failures roll back the reservation and leave the kart available and no hold or
