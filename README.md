@@ -145,6 +145,17 @@ these separately from charges already paid.
 
 ## Production deployment
 
+CI builds and scans the backend, frontend and fleet simulator images with the
+digest-pinned Trivy release in the CI workflow. Each scan fails on a high or
+critical OS or application dependency finding, including findings without an
+available fix. Scanner failures also fail the check. The scan step log and the
+`trivy-<image>` artifact show the affected package, severity and fix version
+when available. Artifacts are uploaded on failure and retained for seven days.
+The existing CD workflow requires a successful CI result before publishing.
+The runtime images apply vendor updates to glibc and BusyBox. The simulator
+installs its MQTT client at build time and drops the package installer and
+its bundled wheel from the runtime image.
+
 Every push to `main` runs the CI checks. When they pass, the separate CD
 workflow publishes the backend, frontend and fleet-simulator images to GHCR
 with an immutable `sha-<commit>` tag and can deploy them to a single Linux
