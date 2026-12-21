@@ -81,11 +81,20 @@ function HubDirectoryPage() {
     setHubs(await getHubs(token))
   }
 
+  async function hasUsableCard() {
+    setCardProblem('')
+    const { method } = await getPaymentMethod(token)
+    if (method && !method.expired) return true
+    setCardProblem(method ? 'Your payment method has expired. Update it first.' : 'Add a payment method first.')
+    return false
+  }
+
   async function startSelectedRide(hubId, kartId, bookingId) {
     if (ride || isLoadingRide || isStartingRide) return
     setIsStartingRide(true)
     setRideError('')
     try {
+      if (!bookingId && !(await hasUsableCard())) return
       const result = await startRide({ hubId, kartId, bookingId }, token)
       setRide(result)
       if (bookingId) {
@@ -95,7 +104,11 @@ function HubDirectoryPage() {
       setEndHubId(hubId)
       await refreshRentalData()
     } catch (startError) {
-      setRideError(startError.message)
+      if (!bookingId && startError.status === 402) {
+        setCardProblem(startError.message)
+      } else {
+        setRideError(startError.message)
+      }
     } finally {
       setIsStartingRide(false)
     }
@@ -151,19 +164,10 @@ function HubDirectoryPage() {
     setIsBooking(true)
     setBookingMessage('')
     setBookingError('')
-    setCardProblem('')
     const start = new Date(startsAt)
     const end = new Date(start.getTime() + Number(duration) * 60 * 1000)
     try {
-      const { method } = await getPaymentMethod(token)
-      if (!method) {
-        setCardProblem('Add a payment method first.')
-        return
-      }
-      if (method.expired) {
-        setCardProblem('Your payment method has expired. Update it first.')
-        return
-      }
+      if (!(await hasUsableCard())) return
       const result = await createBooking(
         {
           hubId: selectedHubId,

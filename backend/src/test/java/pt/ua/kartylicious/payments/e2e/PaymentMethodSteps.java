@@ -136,6 +136,11 @@ public class PaymentMethodSteps {
 
   @When("I attempt to {string} without a saved payment method")
   public void attemptRentalWithoutSavedPaymentMethod(String operation) {
+    if ("start an immediate ride".equals(operation)) {
+      page().getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Start Ride"))
+          .first().click();
+      return;
+    }
     if (!"reserve a kart".equals(operation)) {
       throw new IllegalArgumentException("Unsupported rental operation: " + operation);
     }

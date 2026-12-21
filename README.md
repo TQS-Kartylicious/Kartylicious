@@ -181,6 +181,13 @@ authorization outcome separately in `simulated_payment_tokens`.
 
 ## Simulated payments
 
+For an immediate ride, call `POST /api/rides` with `hubId` and `kartId`.
+The server authorizes the deposit against the saved card. A missing, expired
+or declined card returns `402` with the same feedback as a reservation. A
+gateway outage returns `503`. The kart stays available; refresh availability
+and retry manually after resolving the problem. For a reserved ride, include
+`bookingId` to use the existing hold without checking the current card.
+
 The gateway uses PostgreSQL to store simulated holds (`AUTHORIZED`, `RELEASED`
 or `SETTLED`) and at most one fare capture per ride and hold. There are no card
 details or money transfers. A reserved ride uses the booking ID as its hold

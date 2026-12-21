@@ -20,7 +20,11 @@ export async function startRide(request, token) {
     body: JSON.stringify(request),
   }, token)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message || 'We could not start this ride.')
+  if (!response.ok) {
+    const error = new Error(body.message || 'We could not start this ride.')
+    error.status = response.status
+    throw error
+  }
   return body
 }
 

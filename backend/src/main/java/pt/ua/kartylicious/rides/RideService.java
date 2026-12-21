@@ -16,6 +16,7 @@ import pt.ua.kartylicious.hubs.Kart;
 import pt.ua.kartylicious.hubs.KartStatus;
 import pt.ua.kartylicious.hubs.port.HubRepository;
 import pt.ua.kartylicious.hubs.port.TelemetryPort;
+import pt.ua.kartylicious.payments.RentalPaymentService;
 import pt.ua.kartylicious.registration.port.UserAccountRepository;
 import pt.ua.kartylicious.rides.port.RideRepository;
 
@@ -29,6 +30,7 @@ public class RideService {
   private final RideRepository rideRepository;
   private final UserAccountRepository userAccountRepository;
   private final PaymentPort paymentPort;
+  private final RentalPaymentService rentalPayments;
   private final TelemetryPort telemetryPort;
   private final MunicipalRulesProperties municipalRules;
   private final Clock clock;
@@ -40,6 +42,7 @@ public class RideService {
       RideRepository rideRepository,
       UserAccountRepository userAccountRepository,
       PaymentPort paymentPort,
+      RentalPaymentService rentalPayments,
       TelemetryPort telemetryPort,
       MunicipalRulesProperties municipalRules,
       Clock clock) {
@@ -49,6 +52,7 @@ public class RideService {
     this.rideRepository = rideRepository;
     this.userAccountRepository = userAccountRepository;
     this.paymentPort = paymentPort;
+    this.rentalPayments = rentalPayments;
     this.telemetryPort = telemetryPort;
     this.municipalRules = municipalRules;
     this.clock = clock;
@@ -128,11 +132,10 @@ public class RideService {
     }
     var rideId = UUID.randomUUID();
     var authorizationId = validReservation == null ? rideId : validReservation.id();
-    var authorized = validReservation == null
-        ? paymentPort.authorizeSecurityDeposit(userId, authorizationId)
-        : paymentPort.hasAuthorizedDeposit(userId, authorizationId);
-    if (!authorized) {
-      throw new RideDepositAuthorizationException(validReservation == null);
+    if (validReservation == null) {
+      rentalPayments.authorize(userId, rideId);
+    } else if (!paymentPort.hasAuthorizedDeposit(userId, authorizationId)) {
+      throw new RideDepositAuthorizationException(false);
     }
     var ride =
         new Ride(

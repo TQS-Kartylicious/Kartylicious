@@ -60,5 +60,6 @@ Feature: Save and view a payment method
       And the "K-101" mini-kart has status "Available"
 
       Examples:
-        | operation      |
-        | reserve a kart |
+        | operation               |
+        | reserve a kart          |
+        | start an immediate ride |

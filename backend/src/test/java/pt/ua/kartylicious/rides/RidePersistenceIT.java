@@ -51,6 +51,7 @@ import pt.ua.kartylicious.bookings.BookingStatus;
 import pt.ua.kartylicious.bookings.port.BookingRepository;
 import pt.ua.kartylicious.bookings.port.DepositAuthorizationOutcome;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
+import pt.ua.kartylicious.bookings.port.PaymentServiceUnavailableException;
 import pt.ua.kartylicious.config.MunicipalRulesProperties;
 import pt.ua.kartylicious.faults.FaultReport;
 import pt.ua.kartylicious.faults.FaultService;
@@ -132,7 +133,6 @@ class RidePersistenceIT {
             "not-used",
             UserRole.END_USER));
     SyntheticPaymentFixtures.saveApproved(jdbcTemplate, USER_ID);
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(true);
     when(paymentPort.authorizeSecurityDeposit(any(), any(), anyString()))
         .thenReturn(DepositAuthorizationOutcome.AUTHORIZED);
     when(paymentPort.hasAuthorizedDeposit(any(), any())).thenReturn(true);
@@ -176,7 +176,7 @@ class RidePersistenceIT {
     assertThat(jdbcTemplate.queryForObject("select status from karts where id = 'K-101'",
         String.class)).isEqualTo(expected);
     assertThat(count("rides")).isZero();
-    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any());
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
   }
 
   @Test
@@ -715,6 +715,7 @@ class RidePersistenceIT {
             "not-used",
             UserRole.END_USER));
     startRide("K-101", USER_ID).andExpect(status().isOk());
+    SyntheticPaymentFixtures.saveApproved(jdbcTemplate, secondUserId);
     startRide("K-102", secondUserId).andExpect(status().isOk());
     var firstRideId = activeRideId(USER_ID);
     var secondRideId = activeRideId(secondUserId);
@@ -817,10 +818,27 @@ class RidePersistenceIT {
         .isEqualTo(1);
   }
 
-  @Requirement({"KARTY-37", "KARTY-43"})
+  @Requirement("KARTY-42")
+  @Test
+  void immediateRideRequiresSavedCardBeforeContactingGateway() throws Exception {
+    SyntheticPaymentFixtures.delete(jdbcTemplate, USER_ID);
+    startRide("K-101", USER_ID)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+    SyntheticPaymentFixtures.saveExpired(jdbcTemplate, USER_ID);
+    startRide("K-101", USER_ID)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(jsonPath("$.message").value("Your payment method has expired. Update it first."));
+    assertThat(count("rides")).isZero();
+    assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
+    verify(paymentPort, never()).authorizeSecurityDeposit(any(), any(), any());
+  }
+
+  @Requirement({"KARTY-37", "KARTY-43", "KARTY-42"})
   @Test
   void immediateRideRequiresDepositAuthorization() throws Exception {
-    when(paymentPort.authorizeSecurityDeposit(any(), any())).thenReturn(false);
+    when(paymentPort.authorizeSecurityDeposit(any(), any(), anyString()))
+        .thenReturn(DepositAuthorizationOutcome.INSUFFICIENT_FUNDS);
 
     startRide("K-101", USER_ID)
         .andExpect(status().isPaymentRequired())
@@ -828,7 +846,21 @@ class RidePersistenceIT {
 
     assertThat(count("rides")).isZero();
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
-    verify(paymentPort).authorizeSecurityDeposit(any(), any());
+    assertThat(count("payment_methods")).isEqualTo(1);
+    verify(paymentPort).authorizeSecurityDeposit(any(), any(), anyString());
+  }
+
+  @Requirement("KARTY-42")
+  @Test
+  void gatewayOutageLeavesKartAvailableWithoutRetrying() throws Exception {
+    when(paymentPort.authorizeSecurityDeposit(any(), any(), anyString()))
+        .thenThrow(new PaymentServiceUnavailableException());
+    startRide("K-101", USER_ID)
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.message").value("Payment service unavailable. Please try again later."));
+    assertThat(count("rides")).isZero();
+    assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
+    verify(paymentPort).authorizeSecurityDeposit(any(), any(), anyString());
   }
 
   @Requirement("KARTY-37")

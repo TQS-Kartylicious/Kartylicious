@@ -771,6 +771,48 @@ class PaymentSettingsPlaywrightIT {
     }
   }
 
+  @Test
+  @Timeout(90)
+  @Requirement({"KARTY-42", "BR7"})
+  void immediateRideRequiresManualRetryAfterReplacingDeclinedCard() throws Exception {
+    try (var page = browser.newPage()) {
+      new DatabaseResetHooks().resetFleetState();
+      openPaymentSettings(page);
+      saveCard(page, "4000 0000 0000 0051", "12/34", "123");
+      var attempts = new AtomicInteger();
+      page.onRequest(request -> {
+        if (request.method().equals("POST") && request.url().endsWith("/api/rides")) {
+          attempts.incrementAndGet();
+        }
+      });
+      var back = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Back to dashboard"));
+      var hub = page.getByRole(AriaRole.NAVIGATION, new Page.GetByRoleOptions().setName("Municipal hubs"))
+          .getByRole(AriaRole.BUTTON).filter(new Locator.FilterOptions().setHasText("Central Square"));
+      var start = kartCard(page, "K-101").getByRole(AriaRole.BUTTON,
+          new Locator.GetByRoleOptions().setName("Start Ride"));
+      back.click();
+      hub.click();
+      start.click();
+      PlaywrightAssertions.assertThat(page.getByText("Update your payment method")).isVisible();
+      page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Go to Payment Settings")).click();
+      var update = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Update payment method"));
+      update.click();
+      page.getByLabel("Card number").fill("4242 4242 4242 4242");
+      page.getByLabel("Expiry date").fill("12/34");
+      page.getByLabel("CVC").fill("123");
+      update.click();
+      PlaywrightAssertions.assertThat(page.getByText("Payment method updated.")).isVisible();
+      back.click();
+      hub.click();
+      PlaywrightAssertions.assertThat(start).isEnabled();
+      assertThat(attempts.get()).isEqualTo(1);
+      start.click();
+      PlaywrightAssertions.assertThat(page.getByRole(AriaRole.BUTTON,
+          new Page.GetByRoleOptions().setName("End Ride"))).isVisible();
+      assertThat(attempts.get()).isEqualTo(2);
+    }
+  }
+
   private void saveCard(Page page, String number, String expiry, String cvc) {
     page.getByLabel("Card number").fill(number);
     page.getByLabel("Expiry date").fill(expiry);
