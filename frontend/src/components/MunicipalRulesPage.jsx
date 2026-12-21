@@ -88,7 +88,7 @@ export default function MunicipalRulesPage() {
 
   return (
     <section className="active-trips municipal-rules" aria-labelledby="municipal-rules-title">
-      <h3 id="municipal-rules-title">Rules of use</h3>
+      <h2 id="municipal-rules-title">Rules of use</h2>
       {message && <p className="hub-message" role="status">{message}</p>}
       {error && <p className="hub-message hub-message--error" role="alert">{error}</p>}
       {maximumDuration === null && !error && <p role="status">Loading municipal rules…</p>}
@@ -99,9 +99,9 @@ export default function MunicipalRulesPage() {
             Maximum permitted rental duration: {maximumDuration} minutes
           </p>
           <form className="booking-panel" aria-labelledby="duration-form-title" onSubmit={submitDuration}>
-            <h4 className="booking-panel__heading" id="duration-form-title">
+            <h3 className="booking-panel__heading" id="duration-form-title">
               Maximum reservation duration
-            </h4>
+            </h3>
             <label>
               Duration (minutes)
               <input
@@ -120,7 +120,7 @@ export default function MunicipalRulesPage() {
 
       {hubs !== null && (
         <div className="municipal-rules__hubs" aria-labelledby="municipal-hubs-title">
-          <h4 id="municipal-hubs-title">Hub capacity</h4>
+          <h3 id="municipal-hubs-title">Hub capacity</h3>
           {hubs.length === 0 && <p>No municipal hubs registered.</p>}
           {hubs.map((hub) => (
             <article key={hub.id} className="fleet-management__hub" aria-label={hub.name}>

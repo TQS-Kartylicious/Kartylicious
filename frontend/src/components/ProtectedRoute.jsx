@@ -1,19 +1,53 @@
 import { useEffect } from 'react'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { replacePath } from '../navigation.js'
 
 function ProtectedRoute({ children }) {
   const { token, user, isSessionLoading } = useAuth()
+  const isAllowed = Boolean(token) && !isSessionLoading && Boolean(user)
 
   useEffect(() => {
     if (!isSessionLoading && (!token || !user)) {
-      window.history.replaceState({}, '', '/login')
-      window.dispatchEvent(new PopStateEvent('popstate'))
+      replacePath('/login')
     }
   }, [isSessionLoading, token, user])
 
   if (!token) return null
-  if (isSessionLoading) return null
+  if (isSessionLoading) {
+    return (
+      <div className="screen-loader" role="status">
+        <span className="spinner" aria-hidden="true" />
+        Loading your dashboard…
+      </div>
+    )
+  }
   if (!user) return null
+  return children
+}
+
+export function AdminRoute({ children }) {
+  const { token, user, isSessionLoading } = useAuth()
+  const isAllowed = Boolean(token) && !isSessionLoading && user?.role === 'ADMIN'
+
+  useEffect(() => {
+    if (isSessionLoading) return
+    if (!token || !user) {
+      replacePath('/login')
+      return
+    }
+    if (user.role !== 'ADMIN') {
+      replacePath('/dashboard')
+    }
+  }, [isSessionLoading, token, user])
+
+  if (!isAllowed) {
+    return (
+      <div className="screen-loader" role="status">
+        <span className="spinner" aria-hidden="true" />
+        Checking access…
+      </div>
+    )
+  }
   return children
 }
 
