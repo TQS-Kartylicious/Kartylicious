@@ -1,18 +1,22 @@
 package pt.ua.kartylicious.municipal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -49,7 +53,14 @@ import pt.ua.kartylicious.rides.Ride;
 import pt.ua.kartylicious.rides.RideStatus;
 import pt.ua.kartylicious.rides.port.RideRepository;
 
-@SpringBootTest
+@SpringBootTest(
+    properties = {
+      "management.endpoints.web.exposure.include=health,prometheus",
+      "management.prometheus.metrics.export.enabled=true",
+      "monitoring.scrape.enabled=true",
+      "monitoring.scrape.username=prometheus-test",
+      "monitoring.scrape.password=synthetic-test-password"
+    })
 @ActiveProfiles("e2e")
 @AutoConfigureMockMvc
 @Testcontainers
@@ -80,6 +91,29 @@ class TechnicalMetricsObservationIT {
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+  }
+
+  @Test
+  @Requirement({"KARTY-47", "BR12"})
+  void exposesPrometheusMetricsOnlyWithScrapeCredentials() throws Exception {
+    mockMvc
+        .perform(get("/actuator/health"))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(get("/actuator/prometheus"))
+        .andExpect(status().isUnauthorized());
+
+    var credentials =
+        Base64.getEncoder()
+            .encodeToString(
+                "prometheus-test:synthetic-test-password".getBytes(StandardCharsets.UTF_8));
+    mockMvc
+        .perform(get("/actuator/prometheus").header("Authorization", "Basic " + credentials))
+        .andExpect(status().isOk())
+        .andExpect(
+            content()
+                .string(containsString("kartylicious_telemetry_processing_lag_seconds")));
   }
 
   @Test

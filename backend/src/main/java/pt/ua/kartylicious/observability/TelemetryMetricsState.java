@@ -22,6 +22,11 @@ public class TelemetryMetricsState {
     lastProcessingLag.set(processingLag);
   }
 
+  public double processingLagSeconds() {
+    var processingLag = lastProcessingLag.get();
+    return processingLag == null ? Double.NaN : processingLag.toNanos() / 1_000_000_000.0;
+  }
+
   void reset() {
     lastAppliedReceipt.set(null);
     lastProcessingLag.set(null);

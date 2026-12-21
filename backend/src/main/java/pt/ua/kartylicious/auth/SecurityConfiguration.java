@@ -1,21 +1,27 @@
 package pt.ua.kartylicious.auth;
 
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.MediaType;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
-import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.User;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import java.util.UUID;
-import pt.ua.kartylicious.registration.port.UserAccountRepository;
+import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import pt.ua.kartylicious.registration.port.UserAccountRepository;
 
 @Configuration
 @EnableWebSecurity
@@ -29,6 +35,31 @@ public class SecurityConfiguration {
   }
 
   @Bean
+  @Order(1)
+  @ConditionalOnProperty(name = "monitoring.scrape.enabled", havingValue = "true")
+  SecurityFilterChain prometheusSecurityFilterChain(
+      HttpSecurity http,
+      @Value("${monitoring.scrape.username}") String username,
+      @Value("${monitoring.scrape.password}") String password)
+      throws Exception {
+    var monitoringUser =
+        User.withUsername(username)
+            .password("{noop}" + password)
+            .roles("PROMETHEUS")
+            .build();
+    var userDetailsService = new InMemoryUserDetailsManager(monitoringUser);
+    http.securityMatcher("/actuator/prometheus")
+        .csrf(csrf -> csrf.disable())
+        .sessionManagement(
+            session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .userDetailsService(userDetailsService)
+        .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+        .httpBasic(Customizer.withDefaults());
+    return http.build();
+  }
+
+  @Bean
+  @Order(2)
   SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     Converter<Jwt, ? extends AbstractAuthenticationToken> jwtAuthenticationConverter =
         jwt -> {
