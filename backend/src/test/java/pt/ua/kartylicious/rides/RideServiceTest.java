@@ -666,6 +666,17 @@ class RideServiceTest {
   @Test
   @Requirement({"KARTY-37", "KARTY-43"})
   void rejectsAnImmediateRideWhenDepositAuthorizationIsDeclined() {
+    attempt =
+        new PaymentAttemptEntity(
+            UUID.randomUUID(),
+            USER_ID,
+            KEY,
+            "payload-hash",
+            PaymentAttemptType.IMMEDIATE_RIDE,
+            HUB_ID,
+            KART_ID,
+            500L,
+            NOW);
     when(paymentPort.hasPaymentMethod(USER_ID)).thenReturn(true);
     givenKart(new Kart(KART_ID, "Kart 1", 80, KartStatus.AVAILABLE, true, false));
     when(deposits.authorize(any()))
@@ -673,9 +684,16 @@ class RideServiceTest {
             authorization(AuthorizationStatus.FAILED),
             AuthorizationResult.declined(null, "declined")));
 
-    assertThatThrownBy(() -> rideService.start(new RideRequest(HUB_ID, KART_ID), USER_ID, KEY))
+    assertThatThrownBy(
+            () ->
+                rideService.start(
+                    new RideRequest(HUB_ID, KART_ID, null, new BigDecimal("5.00")),
+                    USER_ID,
+                    KEY))
         .isInstanceOf(RideDepositAuthorizationException.class)
-        .hasMessage("The security deposit could not be authorized.");
+        .hasMessage(
+            "Your payment method couldn't authorize the €5.00 ride deposit. "
+                + "Check your card in Payment Settings or try another card. No ride was started.");
 
     verify(rideRepository, never()).save(any());
   }

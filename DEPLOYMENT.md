@@ -206,12 +206,13 @@ a manual schema freeze.
 Cutover checklist for an existing environment:
 
 1. Take a database backup (`pg_dump`) before deploying the new image.
-2. Set `PAYMENT_PROVIDER` explicitly (`simulated` for CI/E2E, `stripe` only
-   with test-mode keys). Startup now fails when the value is missing or
-   unknown. Startup also fails for live Stripe keys.
-3. For Stripe, set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and
-   `STRIPE_WEBHOOK_SECRET` from the Stripe test-mode dashboard. Configure the
-   webhook endpoint as `https://<host>/api/stripe/webhook`.
+2. The staging and production Compose files use Stripe test mode; they never
+   select the simulator. Set `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` and
+   `STRIPE_WEBHOOK_SECRET` from your Stripe test-mode dashboard in the
+   deployment `.env`. Live Stripe keys are rejected at startup.
+3. Configure the Stripe webhook endpoint as `https://<host>/api/stripe/webhook`.
+   The deployed Compose files require a webhook secret and verify webhook
+   signatures.
 4. Deploy and confirm the Flyway history table contains `V1` and `V2`, and
    that `/actuator/health` is up.
 5. Users whose only card was stored by the retired PAN-based simulator must

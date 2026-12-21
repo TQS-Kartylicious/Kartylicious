@@ -39,9 +39,13 @@ export async function startRide(request, token, idempotencyKey) {
   }, token)
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const failure = new Error(body.message || 'We could not start this ride.')
+    const failure = new Error(
+      body.message || body.detail || 'We could not start this ride. Please try again.',
+    )
     failure.requiresAction = body.requiresAction === true
     failure.clientSecret = body.clientSecret || null
+    failure.pending = body.pending === true
+    failure.retryable = body.retryable === true
     throw failure
   }
   return body

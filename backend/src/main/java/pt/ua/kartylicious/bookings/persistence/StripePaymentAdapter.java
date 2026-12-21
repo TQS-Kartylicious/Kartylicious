@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 import pt.ua.kartylicious.bookings.PaymentMethodValidationException;
+import pt.ua.kartylicious.bookings.PaymentProviderSetupException;
 import pt.ua.kartylicious.bookings.port.PaymentMethodSummary;
 import pt.ua.kartylicious.bookings.port.PaymentPort;
 import pt.ua.kartylicious.payments.DepositAmount;
@@ -55,23 +56,29 @@ public class StripePaymentAdapter implements PaymentPort {
       throw new IllegalStateException(
           "STRIPE_SECRET_KEY is required when PAYMENT_PROVIDER=stripe.");
     }
-    if (secret.startsWith("sk_live_") || secret.startsWith("rk_live_")) {
+    if (!secret.startsWith("sk_test_") && !secret.startsWith("rk_test_")) {
       throw new IllegalStateException(
-          "Live Stripe keys are not supported. Use Stripe test-mode keys only.");
+          "STRIPE_SECRET_KEY must be a Stripe test-mode key starting with sk_test_ or rk_test_.");
     }
     var publishable = properties.getStripe().getPublishableKey();
     if (publishable == null || publishable.isBlank()) {
       throw new IllegalStateException(
           "STRIPE_PUBLISHABLE_KEY is required when PAYMENT_PROVIDER=stripe.");
     }
-    if (publishable.startsWith("pk_live_")) {
+    if (!publishable.startsWith("pk_test_")) {
       throw new IllegalStateException(
-          "Live Stripe keys are not supported. Use Stripe test-mode keys only.");
+          "STRIPE_PUBLISHABLE_KEY must be a Stripe test-mode key starting with pk_test_.");
     }
     var webhookSecret = properties.getStripe().getWebhookSecret();
-    if (webhookSecret == null || webhookSecret.isBlank()) {
+    if ((webhookSecret == null || webhookSecret.isBlank())
+        && properties.isStripeWebhookSecretRequired()) {
       throw new IllegalStateException(
           "STRIPE_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=stripe.");
+    }
+    if (webhookSecret == null || webhookSecret.isBlank()) {
+      LOGGER.warn(
+          "Stripe webhook signature verification is disabled because no webhook secret is "
+              + "configured.");
     }
     this.requestOptions = RequestOptions.builder().setApiKey(secret).build();
   }
@@ -103,8 +110,7 @@ public class StripePaymentAdapter implements PaymentPort {
           setupIntent.getClientSecret(),
           properties.getStripe().getPublishableKey());
     } catch (StripeException exception) {
-      LOGGER.warn("Stripe SetupIntent creation failed: {}", exception.getCode());
-      throw new IllegalStateException("Unable to start card setup. Please try again.", exception);
+      throw setupFailure("Stripe SetupIntent creation failed", exception);
     }
   }
 
@@ -332,10 +338,14 @@ public class StripePaymentAdapter implements PaymentPort {
 
   @Override
   public WebhookEvent parseWebhook(String payload, String signatureHeader) {
+    var webhookSecret = properties.getStripe().getWebhookSecret();
+    if (webhookSecret == null || webhookSecret.isBlank()) {
+      throw new InvalidWebhookSignatureException();
+    }
     try {
       var event =
           Webhook.constructEvent(
-              payload, signatureHeader, properties.getStripe().getWebhookSecret());
+              payload, signatureHeader, webhookSecret);
       return toWebhookEvent(event);
     } catch (SignatureVerificationException exception) {
       throw new InvalidWebhookSignatureException();
@@ -471,8 +481,21 @@ public class StripePaymentAdapter implements PaymentPort {
               withIdempotency("customer:" + userId));
       return store.lockOrCreateCustomer(userId, providerName(), customer::getId);
     } catch (StripeException exception) {
-      throw new IllegalStateException("Unable to create the Stripe customer.", exception);
+      throw setupFailure("Stripe customer creation failed", exception);
     }
+  }
+
+  private PaymentProviderSetupException setupFailure(String operation, StripeException exception) {
+    var code = exception.getCode();
+    LOGGER.warn("{}: {}", operation, code);
+    if ("invalid_api_key".equals(code) || "api_key_expired".equals(code)) {
+      return new PaymentProviderSetupException(
+          "Stripe rejected STRIPE_SECRET_KEY. Use a valid test-mode key starting with sk_test_ "
+              + "or rk_test_.",
+          exception);
+    }
+    return new PaymentProviderSetupException(
+        "Stripe could not start card setup. Check your test-mode keys and try again.", exception);
   }
 
   private PaymentMethodSummary summary(PaymentInstrumentEntity instrument) {

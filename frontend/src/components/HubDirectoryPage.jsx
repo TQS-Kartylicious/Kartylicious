@@ -116,10 +116,13 @@ function HubDirectoryPage() {
       setEndHubId(hubId)
       await refreshRentalData()
     } catch (startError) {
+      if (startError.retryable) startKey.current = null
       setRideError(
         startError.requiresAction
           ? 'Your bank needs to authenticate this payment. Open Payment Settings, confirm your card, and try again.'
-          : startError.message,
+          : startError.pending
+            ? 'Payment authorization is still pending confirmation. Retry in a moment.'
+            : startError.message,
       )
     } finally {
       setIsStartingRide(false)

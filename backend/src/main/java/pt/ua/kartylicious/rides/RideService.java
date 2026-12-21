@@ -150,7 +150,13 @@ public class RideService {
     if (attempt != null
         && (attempt.getState() == PaymentAttemptState.DECLINED
             || attempt.getState() == PaymentAttemptState.COMPENSATED)) {
-      throw new RideDepositAuthorizationException();
+      throw new RideDepositAuthorizationException(
+          "The previous deposit authorization did not succeed. Check your payment method and try "
+              + "starting the ride again.",
+          false,
+          null,
+          false,
+          true);
     }
 
     if (attempt == null) {
@@ -207,9 +213,11 @@ public class RideService {
                 ? "Payment authentication is required before the ride can start."
                 : outcome.result().unknown()
                     ? "Payment authorization is pending confirmation."
-                    : "The security deposit could not be authorized.",
+                    : declinedDepositMessage(attempt),
             outcome.result().requiresCustomerAction(),
-            outcome.result().clientSecret());
+            outcome.result().clientSecret(),
+            outcome.result().unknown(),
+            !outcome.result().requiresCustomerAction() && !outcome.result().unknown());
       }
       authorizationId = outcome.authorization().getId();
     }
@@ -351,7 +359,8 @@ public class RideService {
       throw new RideKartUnavailableException();
     }
     if (validReservation == null && !paymentPort.hasPaymentMethod(userId)) {
-      throw new RideDepositAuthorizationException("Add a payment method first.", false);
+      throw new RideDepositAuthorizationException(
+          "Add a payment method first.", false);
     }
     if (validReservation != null) {
       return validReservation;
@@ -361,6 +370,14 @@ public class RideService {
       throw new RideKartUnavailableException();
     }
     return null;
+  }
+
+  private String declinedDepositMessage(PaymentAttemptEntity attempt) {
+    var amount = BigDecimal.valueOf(attempt.getDepositAmountMinor(), 2).toPlainString();
+    return "Your payment method couldn't authorize the €"
+        + amount
+        + " ride deposit. Check your card in Payment Settings or try another card. "
+        + "No ride was started.";
   }
 
   public RideCompletionResponse end(UUID rideId, RideCompletionRequest request, UUID userId) {

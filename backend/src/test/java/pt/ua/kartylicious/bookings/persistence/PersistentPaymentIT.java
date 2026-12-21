@@ -247,11 +247,13 @@ class PersistentPaymentIT {
     assertThat(settlementLong(ride, "additional_charge_minor")).isEqualTo(700L);
     assertThat(settlementLong(ride, "released_minor")).isZero();
     assertThat(settlementLong(ride, "paid_minor")).isEqualTo(2700L);
-    assertThat(operationTypes(ride)).containsExactly("CAPTURE_DEPOSIT", "ADDITIONAL_CHARGE");
+    assertThat(operationTypes(ride))
+        .containsExactly("AUTHORIZE_DEPOSIT", "CAPTURE_DEPOSIT", "ADDITIONAL_CHARGE");
 
     var replay = settlements.settle(ride, USER, ride, 2700L);
     assertThat(replay.settled()).isTrue();
-    assertThat(operationTypes(ride)).containsExactly("CAPTURE_DEPOSIT", "ADDITIONAL_CHARGE");
+    assertThat(operationTypes(ride))
+        .containsExactly("AUTHORIZE_DEPOSIT", "CAPTURE_DEPOSIT", "ADDITIONAL_CHARGE");
   }
 
   @Test
@@ -322,7 +324,8 @@ class PersistentPaymentIT {
     assertThat(settlementLong(ride, "deposit_captured_minor")).isZero();
     assertThat(settlementLong(ride, "additional_charge_minor")).isEqualTo(700L);
     assertThat(settlementLong(ride, "paid_minor")).isEqualTo(700L);
-    assertThat(operationTypes(ride)).containsExactly("ADDITIONAL_CHARGE");
+    assertThat(operationTypes(ride))
+        .containsExactly("AUTHORIZE_DEPOSIT", "FULL_FARE_RECOVERY_CHARGE");
   }
 
   @Test

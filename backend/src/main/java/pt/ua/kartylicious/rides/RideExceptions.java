@@ -33,6 +33,8 @@ class ActiveRideException extends RideException {
 class RideDepositAuthorizationException extends RideException {
   private final boolean requiresCustomerAction;
   private final String clientSecret;
+  private final boolean pending;
+  private final boolean retryable;
 
   RideDepositAuthorizationException() {
     this("Security deposit authorization failed.");
@@ -52,9 +54,20 @@ class RideDepositAuthorizationException extends RideException {
 
   RideDepositAuthorizationException(
       String message, boolean requiresCustomerAction, String clientSecret) {
+    this(message, requiresCustomerAction, clientSecret, false, false);
+  }
+
+  RideDepositAuthorizationException(
+      String message,
+      boolean requiresCustomerAction,
+      String clientSecret,
+      boolean pending,
+      boolean retryable) {
     super(message);
     this.requiresCustomerAction = requiresCustomerAction;
     this.clientSecret = clientSecret;
+    this.pending = pending;
+    this.retryable = retryable;
   }
 
   boolean requiresCustomerAction() {
@@ -63,6 +76,14 @@ class RideDepositAuthorizationException extends RideException {
 
   String clientSecret() {
     return clientSecret;
+  }
+
+  boolean pending() {
+    return pending;
+  }
+
+  boolean retryable() {
+    return retryable;
   }
 }
 

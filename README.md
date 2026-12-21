@@ -83,19 +83,43 @@ test and browser fixture configurations disable scheduling for deterministic set
 
 ## Payments
 
-Select the provider explicitly with `PAYMENT_PROVIDER=simulated|stripe`. The
-backend fails at startup when the value is missing or unknown. `simulated` is
-the default for local Compose, CI and E2E; `stripe` requires test-mode keys
-(`STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`). Live
-Stripe keys are rejected.
+The local Compose stack always uses Stripe test mode. To test a real Stripe
+authorization:
+
+1. If you do not already have a local `.env`, copy the template:
+   `cp .env.example .env`.
+2. In your Stripe Dashboard, enable **test mode** and copy the test secret key
+   (`sk_test_...`) and publishable key (`pk_test_...`) into `STRIPE_SECRET_KEY`
+   and `STRIPE_PUBLISHABLE_KEY` in `.env`. Both are required; the app does not
+   include fallback credentials. Never use live keys.
+3. Start the app:
+
+   ```sh
+   docker compose up -d --build --wait
+   ```
+
+4. Open `http://localhost:3000`, sign in as an End User, and open **Payment
+   Settings**. Add a card using Stripe's test card `4242 4242 4242 4242`, any
+   future expiry date, and any three-digit CVC. Then choose an available kart
+   (for example, K-101), select **Start Ride**, leave the deposit at **€20.00**,
+   and authorize it. Stripe should create a manual-capture test authorization;
+   the card is not charged the deposit at ride start.
+
+The local stack does not require a webhook secret, which is enough for this
+synchronous add-card and ride-start test. Webhook requests are rejected until
+a secret is configured. To enable local webhook verification, start
+`stripe listen --forward-to localhost:8080/api/stripe/webhook`, copy its
+`whsec_...` secret into `.env` as `STRIPE_WEBHOOK_SECRET`, set
+`PAYMENT_STRIPE_WEBHOOK_SECRET_REQUIRED=true`, and restart the Compose stack
+while leaving `stripe listen` running. Live Stripe keys are rejected at startup.
 
 Card numbers and CVVs never reach the backend. The browser uses Stripe.js to
-confirm a SetupIntent, then sends only the SetupIntent identifier. The
-simulator accepts a synthetic token of the form
+confirm a SetupIntent, then sends only the SetupIntent identifier. The simulator,
+when explicitly selected in automated tests, accepts a synthetic token of the form
 `simsetup_<brand>_<last4>_<MM>_<YYYY>` and stores only brand, last four and
 expiry. Every authorization is a manual-capture PaymentIntent for 20.00 EUR
-with extended authorization when available; the actual `capture_before` is
-persisted.
+for the selected deposit amount (minimum `5.00` EUR), with extended
+authorization when available; the actual `capture_before` is persisted.
 
 At ride end the fare is settled from the deposit:
 `12.00` captures `12.00` and releases `8.00`; `20.00` captures `20.00`; `27.00`
@@ -109,10 +133,9 @@ Cancellation, expiry, renewal and settlement use durable `payment_attempts`,
 calls run outside database transactions and are resumed by the recovery
 scheduler (`PAYMENT_RECOVERY_ENABLED`, default `true`).
 
-To demo a decline, set `SIMULATED_PAYMENT_DECLINE_USER_ID` to a synthetic
-End User's UUID in your local Compose environment and recreate the backend
-with `docker compose up -d --force-recreate backend`. Remove the setting and
-recreate the backend to resume normal simulation.
+The simulated payment provider remains available for automated tests and
+explicitly configured test environments only; the provided Compose deployments
+always use Stripe test mode.
 
 For an isolated demo database, inspect the recorded payment with:
 

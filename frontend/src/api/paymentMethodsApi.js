@@ -3,7 +3,12 @@ import { apiFetch } from './apiClient.js'
 export async function getPaymentMethod(token) {
   const response = await apiFetch('/api/account/payment-method', {}, token)
   if (response.status === 204) return null
-  if (!response.ok) throw new Error('We could not load your payment method.')
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(
+      body.message || body.detail || 'We could not load your payment method.',
+    )
+  }
   return response.json()
 }
 
@@ -16,7 +21,11 @@ export async function createPaymentMethodSetup(token) {
     method: 'POST',
   }, token)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message || 'We could not start the card setup.')
+  if (!response.ok) {
+    throw new Error(
+      body.message || body.detail || 'We could not start the card setup. Check your Stripe test keys.',
+    )
+  }
   return body
 }
 
@@ -31,6 +40,10 @@ export async function confirmPaymentMethodSetup(setupIntentId, token) {
     body: JSON.stringify({ setupIntentId }),
   }, token)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message || 'We could not save your payment method.')
+  if (!response.ok) {
+    throw new Error(
+      body.message || body.detail || 'We could not save your payment method. Try again.',
+    )
+  }
   return body
 }

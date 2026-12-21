@@ -102,7 +102,9 @@ class RidePersistenceIT {
   void immediateRideWithoutMethodDoesNotStartKartOrCreateRide() throws Exception {
     startRide("K-101", USER_ID)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("Add a payment method first."));
+        .andExpect(
+            jsonPath("$.message")
+                .value("Add a payment method first."));
 
     assertThat(count("rides")).isZero();
     assertThat(count("payment_authorization_generations")).isZero();
@@ -861,20 +863,36 @@ class RidePersistenceIT {
         .isEqualTo(1);
   }
 
-  @Requirement({"KARTY-37", "KARTY-43"})
+  @Requirement({"KARTY-37", "KARTY-42", "KARTY-43"})
   @Test
   void immediateRideRequiresDepositAuthorization() throws Exception {
     allowPaymentMethod(USER_ID);
     when(paymentPort.authorizeDeposit(any()))
         .thenReturn(AuthorizationResult.declined("sim_pi_declined", "declined"));
+    var idempotencyKey = UUID.randomUUID().toString();
 
-    startRide("K-101", USER_ID)
+    startRideWithKey("K-101", USER_ID, idempotencyKey)
         .andExpect(status().isPaymentRequired())
-        .andExpect(jsonPath("$.message").value("The security deposit could not be authorized."));
+        .andExpect(
+            jsonPath("$.message")
+                .value(
+                    "Your payment method couldn't authorize the €20.00 ride deposit. "
+                        + "Check your card in Payment Settings or try another card. "
+                        + "No ride was started."))
+        .andExpect(jsonPath("$.retryable").value(true));
+
+    startRideWithKey("K-101", USER_ID, idempotencyKey)
+        .andExpect(status().isPaymentRequired())
+        .andExpect(
+            jsonPath("$.message")
+                .value(
+                    "The previous deposit authorization did not succeed. Check your payment "
+                        + "method and try starting the ride again."))
+        .andExpect(jsonPath("$.retryable").value(true));
 
     assertThat(count("rides")).isZero();
     assertThat(count("karts where id = 'K-101' and status = 'AVAILABLE'")).isEqualTo(1);
-    verify(paymentPort).authorizeDeposit(any());
+    verify(paymentPort, org.mockito.Mockito.times(1)).authorizeDeposit(any());
   }
 
   @Requirement("KARTY-37")
@@ -961,16 +979,26 @@ class RidePersistenceIT {
 
   private org.springframework.test.web.servlet.ResultActions startRide(
       String kartId, UUID userId) throws Exception {
-    return startRide(kartId, userId, "END_USER");
+    return startRide(kartId, userId, "END_USER", UUID.randomUUID().toString());
   }
 
   private org.springframework.test.web.servlet.ResultActions startRide(
       String kartId, UUID userId, String role) throws Exception {
+    return startRide(kartId, userId, role, UUID.randomUUID().toString());
+  }
+
+  private org.springframework.test.web.servlet.ResultActions startRideWithKey(
+      String kartId, UUID userId, String idempotencyKey) throws Exception {
+    return startRide(kartId, userId, "END_USER", idempotencyKey);
+  }
+
+  private org.springframework.test.web.servlet.ResultActions startRide(
+      String kartId, UUID userId, String role, String idempotencyKey) throws Exception {
     return mockMvc
         .perform(
             post("/api/rides")
                 .header("Authorization", "Bearer " + token(userId, role))
-                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Idempotency-Key", idempotencyKey)
                 .contentType("application/json")
                 .content(rideJson(kartId)));
   }

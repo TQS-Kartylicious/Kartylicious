@@ -17,6 +17,8 @@ public class PaymentProperties {
 
   @NotBlank private String currency = "eur";
 
+  private boolean stripeWebhookSecretRequired = true;
+
   private final Stripe stripe = new Stripe();
 
   public String getProvider() {
@@ -41,6 +43,14 @@ public class PaymentProperties {
 
   public void setCurrency(String currency) {
     this.currency = currency;
+  }
+
+  public boolean isStripeWebhookSecretRequired() {
+    return stripeWebhookSecretRequired;
+  }
+
+  public void setStripeWebhookSecretRequired(boolean stripeWebhookSecretRequired) {
+    this.stripeWebhookSecretRequired = stripeWebhookSecretRequired;
   }
 
   public Stripe getStripe() {

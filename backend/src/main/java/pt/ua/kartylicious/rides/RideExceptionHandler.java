@@ -34,6 +34,8 @@ public class RideExceptionHandler {
     var body = new java.util.LinkedHashMap<String, Object>();
     body.put("message", exception.getMessage());
     body.put("requiresAction", exception.requiresCustomerAction());
+    body.put("pending", exception.pending());
+    body.put("retryable", exception.retryable());
     if (exception.clientSecret() != null) {
       body.put("clientSecret", exception.clientSecret());
     }
