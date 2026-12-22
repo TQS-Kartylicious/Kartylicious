@@ -24,5 +24,5 @@ for this project.
 - **Jira backlog:** [Jira backlog](https://kartylicious.atlassian.net/jira/software/projects/KARTY/boards/1/backlog).
 - **API documentation:** [Swagger](http://deti-tqs-09.ua.pt/swagger-ui/index.html)
 - **Static analysis dashboard:** [Kartylicious on SonarCloud](https://sonarcloud.io/project/overview?id=TQS-Kartylicious_Kartylicious)
-- **Observability dashboard:** Not done yet.
-- **Deployed application:** Not done yet.
+- **Observability dashboard:** [Grafana](http://deti-tqs-09.ua.pt/grafana/) - you need the right credentials (admin/
+- **Deployed application:** [Kartylicious](http://deti-tqs-09.ua.pt)
