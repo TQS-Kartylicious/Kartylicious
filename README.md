@@ -22,7 +22,7 @@ for this project.
 ## (All) Project bookmarks
 
 - **Jira backlog:** [Jira backlog](https://kartylicious.atlassian.net/jira/software/projects/KARTY/boards/1/backlog).
-- **API documentation:** No separate or generated API documentation is currently published.
+- **API documentation:** [Swagger](http://deti-tqs-09.ua.pt/swagger-ui/index.html)
 - **Static analysis dashboard:** [Kartylicious on SonarCloud](https://sonarcloud.io/project/overview?id=TQS-Kartylicious_Kartylicious)
 - **Observability dashboard:** Not done yet.
 - **Deployed application:** Not done yet.
